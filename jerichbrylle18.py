@@ -33,7 +33,7 @@ import chess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jb18_calc import HumanCalc  # noqa: E402  (human calculation layer, D-31)
-from jb18_book import Book, Memory, style_scores  # noqa: E402  (openings + learning, D-32/D-33)
+from jb18_book import Book, Memory, style_scores, build_signature, key_of  # noqa: E402  (D-32/D-33/D-38)
 
 try:  # optional, guarded
     import onnxruntime as _ort  # type: ignore
@@ -1439,12 +1439,13 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Strength_Preset": "Max",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Strength_Preset": "Max",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
         self.book = Book()
         self.memory = Memory()
+        self.signature, _ = build_signature()
         self.net = None
         self.hnet = None
         self.net_status = "fallback (no model)"
@@ -1576,6 +1577,8 @@ class JB18Core:
         self.max_clock = 0.0
         self.calc_tt, self.calc_hist = {}, {}  # his memory of this game's calculations
         self.draw_mood(redraw=True)
+        # a favourite, not a habit: most games he brings the Jerich Gambit, some days he does not (D-38)
+        self.jerich_today = self.rng.random() < 0.75
 
     def advance_focus(self):
         """Exact OU discretisation, Delta = 1 move."""
@@ -1775,6 +1778,38 @@ class JB18Core:
                              "true_value": v_best, "top_term": None, "all_hat": [], "pi": [1.0],
                              "H_pi": 0.0, "book": 0.0, "D_novel": d_novel(work), "dE": dE, "eta": eta})
             return dec
+        # ---- the Jerich Gambit (D-38): his own prepared system, both colours ----
+        if self.opts["Jerich_Gambit"] and getattr(self, "jerich_today", True) and work.ply() < 50:
+            sig = self.signature.get(key_of(work))
+            if sig is None and len(work.move_stack) >= 2:
+                prev2 = work.copy()
+                prev2.pop()
+                prev2.pop()
+                ps2 = self.signature.get(key_of(prev2))
+                if ps2 is not None and work.move_stack[-2].uci() == ps2[0]:
+                    dec.info["sidestep"] = ps2[1]  # he played his line, the opponent stepped off it
+            if sig is not None:
+                mv = chess.Move.from_uci(sig[0])
+                sig_tol = max(180.0, 2.0 * elo_param("delta_base", elo))
+                if mv in value and value[mv] >= v_best - sig_tol and self.rng.random() < 0.95:
+                    dec.move, dec.evals = mv, evals
+                    dec.score_cp = int(max(-MATE, min(MATE, value[mv])))
+                    dec.compute = time.perf_counter() - t0
+                    dec.think = self._clock(work, 0.0, 0.0, 0.0, 1.0, clock, dec.compute)
+                    gives = value[mv] < v_best - 40
+                    dec.rationale = ("JB18 %s | %s | prepared at home%s | mood F.%02d C.%02d S.%02d | focus %+.1f"
+                                     " | calc %d ply | blink no"
+                                     % (work.san(mv), sig[1],
+                                        ", the pawn is an invitation into his world" if gives
+                                        else ", quiet on the surface", round(self.alpha[0] * 100),
+                                        round(self.alpha[1] * 100), round(self.alpha[2] * 100), eta,
+                                        calc_depth)) if want_rationale else ""
+                    dec.info.update({"book_move": True, "signature": sig[1], "H_board": H_board,
+                                     "F_forcing": F_forcing, "contrib": {}, "terms": {}, "raw": {},
+                                     "quiet": is_quiet(work, mv), "drop": v_best - value[mv], "budget": budget,
+                                     "true_value": value[mv], "top_term": None, "all_hat": [], "pi": [1.0],
+                                     "H_pi": 0.0, "book": 1.0, "D_novel": 0.0, "dE": dE, "eta": eta})
+                    return dec
         # ---- opening knowledge (D-32): walk a known line in his own taste, or leave it ----
         if theory:
             tol = max(60.0, 1.5 * elo_param("delta_base", elo))
@@ -2169,6 +2204,8 @@ class JB18Core:
                                                                           else info["left_theory"]))
         if info.get("opp_left_theory"):
             parts.insert(1, "senses it: opponent left theory")
+        if info.get("sidestep"):
+            parts.insert(1, "opponent sidesteps the %s" % info["sidestep"].split(":")[0])
         if info.get("lessons"):
             parts.append("lesson recalled")
         if info.get("calc_depth"):
@@ -2272,6 +2309,7 @@ class UCIEngine:
         self.send("option name Human_Calculation type check default true")
         self.send("option name Opening_Knowledge type check default true")
         self.send("option name Learning type check default true")
+        self.send("option name Jerich_Gambit type check default true")
         self.send("option name Strength_Preset type combo default Max var Custom var 400 var 600 var 800"
                   " var 1000 var 1300 var 1500 var Max")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):

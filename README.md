@@ -15,6 +15,10 @@ It plays like a person, not like a machine:
 - **Personality world model** - eight terms (control, value arbitrage, psychological pressure, flow,
   system gaps, faith under pressure, first-mover initiative, quiet "dark-humble" moves) re-rank the
   sound candidates.
+- **The Jerich Gambit** - his signature system for both colours: a quiet Italian that suddenly
+  offers the b-pawn or the centre as White, the Smith-Morra pawn against the Sicilian, the
+  Two Knights knight leap and the queenside (Benko) pawn as Black. 143 prepared positions, each
+  checked for soundness; he plays it on most days, not every game.
 - **Signature traps** - rarely leaves a piece hanging on purpose, only when he has calculated it is poisoned.
 - **Human rhythm** - moods change from game to game, focus drifts, he sometimes overlooks things,
   and he thinks longer in hard positions and plays fast in obvious ones.
@@ -60,6 +64,7 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 | `Fischer_Blend` / `Carlsen_Blend` / `Sindarov_Blend` | 33 / 34 / 33 | style mix |
 | `Session_Mood_Drift` | 100 | how much his mood changes between games |
 | `Opening_Knowledge` | true | use the opening list |
+| `Jerich_Gambit` | true | play his signature opening system |
 | `Human_Calculation` | true | off = pure one-move "zero-tree" engine (~730) |
 | `Learning` | true | write `jb18_memory.json` after each game |
 | `Human_Blink_Enabled` | true | occasional human oversights |

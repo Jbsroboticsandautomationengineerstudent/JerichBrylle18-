@@ -186,6 +186,47 @@ def evaluate_fast(b, st=None):
     return taper(st if st is not None else material_pst(b), b.turn)
 
 
+KING_SAFETY = False  # MEASURED worse (ACPL 65-66 vs 47-55 on 80 judged positions), kept off
+KZONE = [chess.BB_KING_ATTACKS[s_] | chess.BB_SQUARES[s_] for s_ in range(64)]
+KD_W = [0, 0, 8, 8, 16, 32, 0]
+
+
+def king_danger(b, color, ph):
+    """How much danger `color`'s king is in (cp, >= 0): enemy pieces hitting the squares around
+    it, scaled up sharply when several pieces and the queen join, and by missing shelter pawns.
+    "He feels the storm coming before it arrives." Middlegame only (tapered by phase)."""
+    k = b.king(color)
+    if k is None:
+        return 0
+    enemy = not color
+    eocc = b.occupied_co[enemy]
+    if not (b.queens & eocc):
+        return 0
+    zone = KZONE[k]
+    weight = cnt = 0
+    for pt, mask in ((N, b.knights), (B, b.bishops), (R, b.rooks), (Q, b.queens)):
+        bb_ = mask & eocc
+        while bb_:
+            lsb = bb_ & -bb_
+            sq = lsb.bit_length() - 1
+            bb_ ^= lsb
+            hit = b.attacks_mask(sq) & zone
+            if hit:
+                cnt += 1
+                weight += KD_W[pt] * popcount(hit)
+    # shelter: own pawns on the three files in front of the king
+    my_p = b.pawns & b.occupied_co[color]
+    kf = k & 7
+    holes = 0
+    for ff in (kf - 1, kf, kf + 1):
+        if 0 <= ff < 8 and not (my_p & FILES[ff]):
+            holes += 1
+    if cnt < 2:
+        return (3 * holes * ph) // 24
+    danger = weight * (cnt - 1) // 4 + 6 * holes
+    return (min(danger, 500) * ph) // 24
+
+
 def evaluate(b, st=None):
     """Static evaluation in cp, side to move's view: tuned PeSTO material + piece-square tables
     (his trusted sense of the pieces), plus endgame knowledge only where tables are blind:
@@ -194,6 +235,8 @@ def evaluate(b, st=None):
     ph = stv[2]
     base = taper(stv, b.turn)
     if ph > 7:
+        if KING_SAFETY and b.queens:
+            return base + king_danger(b, not b.turn, ph) - king_danger(b, b.turn, ph)
         return base
     s = base - 10 if b.turn == WHITE else -(base - 10)  # White's view
     occ_w, occ_b = b.occupied_co[WHITE], b.occupied_co[BLACK]

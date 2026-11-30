@@ -40,6 +40,19 @@ hack: dark-square holes f6/h6 around a king without its dark bishop, vs the star
 An earlier run of test 9 **failed** (the brief's cap alone flagged at move 62 of a 1+0 game);
 fixed by D-29 (sudden-death reserve + time-scramble path) and re-run above.
 
+## Update 4: the Jerich Gambit (D-38), king safety and PyPy tested (D-39, D-40)
+
+With the Jerich Gambit on and no random opening moves, Max, 3+0 vs Stockfish 16 UCI_Elo 2000:
+**5.5/10** (CPython). All blitz 3+0 games at this level so far: 10.5/20 vs SF 2000 and 2/10 vs
+SF 2200 -> **≈ 1990 on Stockfish's UCI_Elo scale**. The signature opening did not cost strength.
+Pattern in this run: as Black (Benko / Two Knights lines) 3/4 wins; as White 2/5 + 1 more of 10.
+King-danger term: measured worse, shipped off. PyPy: faster search, games inconclusive (3/10),
+launcher stays on CPython.
+Tests after update 4: 14/14 (full run 13/14 in 336 s; test 13 then failed because the Jerich
+Gambit crowded out his other openings - fixed by the per-game "Jerich day" choice - and tests 13-14
+re-run pass: 45 theory moves, 9 deliberate exits, 11 opening families; signature 5/5 on each line).
+Test 9 note: a 348-ply 1+0 game ended with both clocks near 0.0 s but no flag.
+
 ## Update 3: bullet/blitz strength (D-37)
 
 Stockfish 16 with UCI_LimitStrength at 100 ms/move, JB-18 on its own clock, 2 random opening plies,

@@ -245,3 +245,96 @@ if __name__ == "__main__":
         print("built %d lines, %d positions -> %s" % (n, k, BOOK_FILE))
     else:
         print(__doc__)
+
+
+# ---------------------------------------------------------------------------
+# The Jerich Gambit (D-38): his signature system for both colours.
+# One idea everywhere: a calm, humble-looking set-up, then a pawn offered at the exact moment the
+# opponent relaxes - faith that the initiative is worth more than the pawn (thrift: a 1-point pawn
+# bought back as a 3-point attack), and a board full of questions the opponent has never studied.
+# Built on sound, time-tested gambit ideas (Evans, Max Lange / Italian gambit, Smith-Morra,
+# Two Knights Polerio, Benko) so it holds up against strong opposition.
+# ---------------------------------------------------------------------------
+WHITE, BLACK = chess.WHITE, chess.BLACK
+SIGNATURE_LINES = [
+    # ---- White: 1.e4, the quiet Italian, then the b-pawn flies (Evans idea) ----
+    (WHITE, "Jerich Gambit (White): the b-pawn offer",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O Nge7 cxd4 d5 exd5 Nxd5 Ba3"),
+    (WHITE, "Jerich Gambit (White): the b-pawn offer",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O dxc3 Qb3 Qf6 e5 Qg6 Nxc3"),
+    (WHITE, "Jerich Gambit (White): the b-pawn offer",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 d6 Qb3 Qd7 dxe5"),
+    (WHITE, "Jerich Gambit (White): the b-pawn offer",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Be7 d4 Na5 Be2 exd4 Qxd4"),
+    (WHITE, "Jerich Gambit (White): the b-pawn offer",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Bc5 d4 exd4 O-O d6 cxd4 Bb6 Nc3"),
+    (WHITE, "Jerich Gambit (White): declined, he takes space",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bb6 a4 a6 Nc3 Nf6 Nd5"),
+    (WHITE, "Jerich Gambit (White): declined, he takes space",
+     "e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bb6 a4 a5 b5 Nd4 Nxd4 Bxd4 c3 Bb6 d4"),
+    # ---- White: against the Two Knights, the centre pawn is offered instead ----
+    (WHITE, "Jerich Gambit (White): the centre offer",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 O-O Nxe4 Re1 d5 Bxd5 Qxd5 Nc3 Qa5 Nxe4 Be6 Neg5 O-O-O Nxe6 fxe6 Rxe6"),
+    (WHITE, "Jerich Gambit (White): the centre offer",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 O-O Bc5 e5 d5 exf6 dxc4 Re1+ Be6 Ng5 Qd5 Nc3 Qf5 Nce4"),
+    (WHITE, "Jerich Gambit (White): the centre offer",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 Nxe4 dxe5 d5 Bxd5"),
+    (WHITE, "Jerich Gambit (White): the centre offer",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 d6 dxe5 Nxe5 Nxe5 dxe5 Bxf7+"),
+    # ---- White: against the Sicilian, the c-pawn goes (Smith-Morra idea) ----
+    (WHITE, "Jerich Gambit (White): the Sicilian offer",
+     "e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 d6 Bc4 e6 O-O Nf6 Qe2 Be7 Rd1 e5 h3 O-O Be3"),
+    (WHITE, "Jerich Gambit (White): the Sicilian offer",
+     "e4 c5 d4 cxd4 c3 Nf6 e5 Nd5 cxd4 d6 Nf3 Nc6 Bc4 Nb6 Bb5"),
+    (WHITE, "Jerich Gambit (White): the Sicilian offer",
+     "e4 c5 d4 cxd4 c3 d5 exd5 Qxd5 cxd4 Nc6 Nf3 Bg4 Nc3 Qa5 d5"),
+    (WHITE, "Jerich Gambit (White): the Sicilian offer",
+     "e4 c5 d4 cxd4 c3 dxc3 Nxc3 e6 Nf3 Nc6 Bc4 a6 O-O Nge7 Bg5 h6 Be3"),
+    # ---- Black against 1.e4: the knight's leap, then the d-pawn is given (Polerio idea) ----
+    (BLACK, "Jerich Gambit (Black): the knight's sacrifice of tempo",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Be2 h6 Nf3 e4 Ne5 Bd6 d4 exd3 Nxd3 Qc7"),
+    (BLACK, "Jerich Gambit (Black): the knight's sacrifice of tempo",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 d3 h6 Nf3 e4 Qe2 Nxc4 dxc4 Bc5"),
+    (BLACK, "Jerich Gambit (Black): the knight's sacrifice of tempo",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Be7 O-O O-O Re1 d6 a4 Na5 Ba2 c5"),
+    (BLACK, "Jerich Gambit (Black): the knight's sacrifice of tempo",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 O-O Nxe4 Re1 d5 Bxd5 Qxd5 Nc3 Qa5 Nxe4 Be6"),
+    (BLACK, "Jerich Gambit (Black): the knight's sacrifice of tempo",
+     "e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 e5 d5 Bb5 Ne4 Nxd4 Bd7"),
+    # ---- Black against 1.d4 / 1.c4: the b-pawn is given for open files (Benko idea) ----
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 g6 Nc3 Bxa6 e4 Bxf1 Kxf1 d6 Nf3 Bg7 g3 O-O Kg2 Nbd7"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 d5 b5 cxb5 a6 b6 Qxb6 Nc3 d6 e4 g6 Nf3 Bg7"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 d5 b5 cxb5 a6 e3 g6 Nc3 Bg7 a4 O-O"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 d5 b5 Nf3 g6 cxb5 a6 bxa6 Bg7 Nc3 O-O e4 d6"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 e3 g6 Nc3 Bg7 Nf3 O-O"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 c4 c5 Nf3 cxd4 Nxd4 e5 Nb5 d5 cxd5 Bc5"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "c4 Nf6 Nc3 c5 g3 d5 cxd5 Nxd5"),
+    (BLACK, "Jerich Gambit (Black): the queenside offer",
+     "d4 Nf6 Nf3 c5 d5 b5 Bg5 Bb7 Bxf6 exf6 e4 a6"),
+]
+
+
+def build_signature():
+    """{position key: (uci, line name)} for the side that plays the Jerich Gambit."""
+    sig, conflicts = {}, []
+    for side, name, line in SIGNATURE_LINES:
+        b = chess.Board()
+        for san in line.split():
+            mv = b.parse_san(san)
+            if b.turn == side:
+                k = key_of(b)
+                if k in sig and sig[k][0] != mv.uci():
+                    conflicts.append((name, san))
+                elif k in sig and sig[k][1] != name:
+                    sig[k] = (mv.uci(), name.split(":")[0])  # shared by several variations
+                else:
+                    sig[k] = (mv.uci(), name)
+            b.push(mv)
+    return sig, conflicts

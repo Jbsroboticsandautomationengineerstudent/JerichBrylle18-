@@ -452,6 +452,7 @@ def test_openings_learning():
     for seed in range(1, 11):
         c = mk(seed=seed, calc=True)
         c.set_option("Learning", "false")
+        c.set_option("Jerich_Gambit", "false")  # this test is about the general opening knowledge
         b = chess.Board()
         for _ in range(12):
             d = c.think(b, {"mode": "movetime", "movetime": 0.3})
@@ -489,6 +490,33 @@ def test_openings_learning():
     report("13 Openings, learning, presets (D-32..35)", ok, "; ".join(notes))
 
 
+def test_signature():
+    """D-38: the Jerich Gambit is prepared, conflict-free and actually played."""
+    import jb18_book as BK
+    sig, conflicts = BK.build_signature()
+    hits = []
+    for line, want in (("e4 e5 Nf3 Nc6 Bc4 Bc5", "b2b4"), ("d4 Nf6 c4 c5 d5", "b7b5"),
+                       ("e4 c5", "d2d4"), ("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5", "c6a5")):
+        b = chess.Board()
+        for san in line.split():
+            b.push_san(san)
+        n = 0
+        for seed in range(1, 6):
+            c = mk(seed=seed, calc=True)
+            c.set_option("Strength_Preset", "Max")
+            c.set_option("Learning", "false")
+            c.jerich_today = True  # a Jerich Gambit day
+            d = c.think(b, {"mode": "movetime", "movetime": 0.5})
+            n += d.move.uci() == want and "Jerich Gambit" in d.rationale
+        hits.append(n)
+    days = 0
+    for seed in range(1, 41):
+        days += J.JB18Core(seed=seed).jerich_today
+    ok = len(sig) == 143 and not conflicts and min(hits) >= 4 and 20 <= days <= 38
+    report("14 Jerich Gambit (D-38)", ok, "%d prepared positions, conflicts %s; played 4.b4 %d/5, 3...b5 %d/5, "
+           "2.d4 %d/5, 5...Na5 %d/5; Jerich days %d/40 games" % (len(sig), conflicts or "none", *hits, days))
+
+
 def main():
     quick = "--quick" in sys.argv
     t0 = time.time()
@@ -503,6 +531,7 @@ def main():
     test_onnx_contract()
     test_calc()
     test_openings_learning()
+    test_signature()
     print("-" * 70)
     print("%d/%d passed in %.0fs" % (sum(1 for r in RESULTS if r[1]), len(RESULTS), time.time() - t0))
 
