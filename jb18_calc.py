@@ -660,6 +660,7 @@ class FastCore:
 
 _CORE = None
 _CORE_FAILED = False
+_RESTARTS = [0]
 
 
 def get_core():
@@ -697,8 +698,23 @@ class FastCalc:
         try:
             sc, depth, self.nodes, self.seldepth = self.core.score(b, window, max_depth, ms, self.stop_ev)
         except Exception:
-            # the fast core failed: never again this session, and finish this move with the Python calculation
-            _CORE, _CORE_FAILED = None, True
+            # the fast core stopped: restart it (up to 3 times a session) and retry once if time allows
+            _RESTARTS[0] += 1
+            _CORE = None
+            if _RESTARTS[0] <= 3:
+                core = get_core()
+                ms = int(1000 * (self.deadline - time.perf_counter()))
+                if core is not None and ms > 30:
+                    try:
+                        self.core = core
+                        sc, depth, self.nodes, self.seldepth = core.score(b, window, max_depth, ms, self.stop_ev)
+                        out = {m: sc.get(m.uci()) for m in moves}
+                        if all(v is not None and v > -INF // 2 for v in out.values()):
+                            return out, depth
+                    except Exception:
+                        _CORE = None
+            else:
+                _CORE_FAILED = True
             hc = HumanCalc(self.deadline, self.stop_ev, None)
             res = hc.run(b, moves, order, max_depth, window)
             self.nodes = hc.nodes

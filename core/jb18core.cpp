@@ -31,6 +31,8 @@
 #include <thread>
 #include <vector>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 
 #include "tables.h"
 
@@ -41,9 +43,16 @@ static const int MATE = 30000;
 static const int INF = 1000000;
 static const int SEE_VAL[7] = {0, 100, 320, 330, 500, 900, 20000};
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+static inline int lsb(U64 b) { unsigned long i; _BitScanForward64(&i, b); return (int)i; }
+static inline int msb(U64 b) { unsigned long i; _BitScanReverse64(&i, b); return (int)i; }
+static inline int popc(U64 b) { return (int)__popcnt64(b); }
+#else
 static inline int lsb(U64 b) { return __builtin_ctzll(b); }
 static inline int msb(U64 b) { return 63 - __builtin_clzll(b); }
 static inline int popc(U64 b) { return __builtin_popcountll(b); }
+#endif
 static inline int pop_lsb(U64 &b) { int s = lsb(b); b &= b - 1; return s; }
 
 // ------------------------------------------------------------------ tables
@@ -401,8 +410,114 @@ static inline int taper_white(const Board &b) {
 }
 static inline int pfloor(int a, int d) { return a >= 0 ? a / d : -((-a + d - 1) / d); }
 
+// ---- his deeper judgment (D-42): king safety, piece activity, pawn structure, loose pieces -------
+// Weights were fitted to how real games actually ended (positions from 20k rated human games),
+// not copied from any engine. With all weights zero the evaluation is exactly the old one.
+enum {
+    F_DOUBLED, F_ISOLATED, F_PROTECTED, F_PASSED1, F_PASSED2, F_PASSED3, F_PASSED4, F_PASSED5, F_PASSED6,
+    F_BPAIR, F_ROOK_OPEN, F_ROOK_SEMI, F_MOB_N, F_MOB_B, F_MOB_R, F_MOB_Q,
+    F_KATT_N, F_KATT_B, F_KATT_R, F_KATT_Q, F_KATT_UNITS2, F_SHELTER_HOLE, F_KING_OPEN,
+    F_OUTPOST, F_PAWN_THREAT, F_HANGING, NF
+};
+static int W_MG[NF], W_EG[NF];
+#include "weights.h"
+
+static inline U64 pawn_attacks_bb(U64 p, int c) {
+    const U64 NOT_A = 0xFEFEFEFEFEFEFEFEULL, NOT_H = 0x7F7F7F7F7F7F7F7FULL;
+    if (c == WHITE) return ((p << 7) & NOT_H) | ((p << 9) & NOT_A);
+    return ((p >> 9) & NOT_H) | ((p >> 7) & NOT_A);
+}
+
+// feature counts for one colour (positive = good for that colour unless the weight says otherwise)
+static void side_features(const Board &b, int c, int f[NF]) {
+    for (int i = 0; i < NF; i++) f[i] = 0;
+    int en = c ^ 1;
+    U64 my_p = b.pcs[c][PAWN], en_p = b.pcs[en][PAWN];
+    U64 my_patt = pawn_attacks_bb(my_p, c), en_patt = pawn_attacks_bb(en_p, en);
+    U64 own = b.occ[c];
+    for (int fl = 0; fl < 8; fl++) {
+        int n = popc(my_p & FILE_BB[fl]);
+        if (!n) continue;
+        if (n > 1) f[F_DOUBLED] += n - 1;
+        U64 adj = (fl > 0 ? FILE_BB[fl - 1] : 0) | (fl < 7 ? FILE_BB[fl + 1] : 0);
+        if (!(my_p & adj)) f[F_ISOLATED] += n;
+    }
+    f[F_PROTECTED] = popc(my_p & my_patt);
+    U64 pw = my_p;
+    while (pw) {
+        int sq = pop_lsb(pw);
+        if (PASSED[c][sq] & en_p) continue;
+        int rr = c == WHITE ? (sq >> 3) : 7 - (sq >> 3);
+        if (rr >= 1 && rr <= 6) f[F_PASSED1 + rr - 1]++;
+    }
+    if (popc(b.pcs[c][BISHOP]) >= 2) f[F_BPAIR] = 1;
+    int ek = b.king_sq(en);
+    U64 ezone = ek >= 0 ? (KING_ATT[ek] | (1ULL << ek)) : 0;
+    U64 safe = ~own & ~en_patt;
+    int units = 0, attackers = 0;
+    for (int pt = KNIGHT; pt <= QUEEN; pt++) {
+        U64 bb = b.pcs[c][pt];
+        while (bb) {
+            int sq = pop_lsb(bb);
+            U64 a;
+            switch (pt) {
+                case KNIGHT: a = KNIGHT_ATT[sq]; break;
+                case BISHOP: a = bishop_att(sq, b.all); break;
+                case ROOK: a = rook_att(sq, b.all); break;
+                default: a = bishop_att(sq, b.all) | rook_att(sq, b.all);
+            }
+            f[F_MOB_N + pt - KNIGHT] += popc(a & safe);
+            int z = popc(a & ezone);
+            if (z) {
+                f[F_KATT_N + pt - KNIGHT] += z;
+                attackers++;
+                units += z * (pt == KNIGHT ? 2 : pt == BISHOP ? 2 : pt == ROOK ? 3 : 5);
+            }
+            if (pt == ROOK) {
+                U64 fm = FILE_BB[sq & 7];
+                if (!(fm & my_p)) { if (!(fm & en_p)) f[F_ROOK_OPEN]++; else f[F_ROOK_SEMI]++; }
+            }
+            if ((pt == KNIGHT || pt == BISHOP)) {
+                int rr = c == WHITE ? (sq >> 3) : 7 - (sq >> 3);
+                U64 adjfront = PASSED[c][sq] & ~FILE_BB[sq & 7];
+                if (rr >= 3 && rr <= 5 && (my_patt & (1ULL << sq)) && !(adjfront & en_p)) f[F_OUTPOST]++;
+            }
+        }
+    }
+    if (attackers >= 2 && b.pcs[c][QUEEN]) f[F_KATT_UNITS2] = units * units / 8;
+    int k = b.king_sq(c);
+    if (k >= 0) {
+        int kf = k & 7, kr = k >> 3;
+        for (int ff = std::max(0, kf - 1); ff <= std::min(7, kf + 1); ff++) {
+            U64 front = FILE_BB[ff] & (c == WHITE ? (~0ULL << (8 * (kr + 1 > 7 ? 7 : kr + 1))) : (kr > 0 ? (~0ULL >> (8 * (8 - kr))) : 0));
+            if (!(my_p & front)) f[F_SHELTER_HOLE]++;
+        }
+        if (!(FILE_BB[kf] & my_p)) f[F_KING_OPEN] = 1;
+    }
+    U64 mine = own & ~my_p & ~b.pcs[c][KING];
+    f[F_PAWN_THREAT] = popc(mine & en_patt);
+    U64 m2 = mine;
+    while (m2) {
+        int sq = pop_lsb(m2);
+        if (b.attacked(sq, en) && !b.attacked(sq, c)) f[F_HANGING]++;
+    }
+}
+
+static int extra_white(const Board &b) {  // tuned terms, White's view, tapered
+    int fw[NF], fb[NF];
+    side_features(b, WHITE, fw);
+    side_features(b, BLACK, fb);
+    int ph = std::min(24, std::max(0, b.ph));
+    long mg = 0, eg = 0;
+    for (int i = 0; i < NF; i++) { int d = fw[i] - fb[i]; mg += (long)W_MG[i] * d; eg += (long)W_EG[i] * d; }
+    long s = mg * ph + eg * (24 - ph);
+    return (int)(s >= 0 ? s / 24 : -((-s + 23) / 24));
+}
+static bool g_use_extra = true;
+
 static int evaluate(const Board &b) {
     int s = taper_white(b);
+    if (g_use_extra) s += extra_white(b);
     if (b.ph > 7) return (b.side == WHITE ? s : -s) + 10;
     int npm[2];
     for (int c = 0; c < 2; c++)
@@ -504,10 +619,12 @@ struct Searcher {
 
     Searcher() { reset_heur(); }
     void reset_heur() { memset(killers, 0, sizeof(killers)); memset(history, 0, sizeof(history)); }
+    long long node_limit = 0;  // >0: stop after this many positions (study games)
     inline void tick() {
         nodes++;
         if (armed && (nodes & 1023) == 0) {
-            if (g_stop.load() || std::chrono::steady_clock::now() > deadline) throw Timeout();
+            if (node_limit > 0) { if (nodes > node_limit) throw Timeout(); }
+            else if (g_stop.load() || std::chrono::steady_clock::now() > deadline) throw Timeout();
         }
     }
     inline bool is_capture(Move m) const { return (mflags(m) & 2) || b.sq[mto(m)]; }
@@ -794,6 +911,7 @@ static bool load_position(Board &b, std::istringstream &is) {
 // ------------------------------------------------------------------ main loop with an input thread
 int main() {
     std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);  // the input thread must never flush the output the main thread is writing (data race)
     init_tables();
     tt_init(64);
     Searcher S;
@@ -834,6 +952,89 @@ int main() {
             std::cout << "ok" << std::endl;
         } else if (cmd == "isready") {
             std::cout << "readyok" << std::endl;
+        } else if (cmd == "feat") {  // base (White view), phase, then feature differences White-Black
+            Board b;
+            if (!load_position(b, is)) { std::cout << "error bad position" << std::endl; continue; }
+            int fw[NF], fb[NF];
+            side_features(b, WHITE, fw);
+            side_features(b, BLACK, fb);
+            std::ostringstream os;
+            S.b = b; S.armed = false; S.nodes = 0;
+            bool keep = g_use_extra; g_use_extra = false;
+            int st = evaluate(b), qs = S.qsearch(-INF, INF, 0);
+            g_use_extra = keep;
+            os << "feat " << taper_white(b) << " " << b.ph << " " << (qs - st);
+            for (int i = 0; i < NF; i++) os << " " << fw[i] - fb[i];
+            std::cout << os.str() << std::endl;
+        } else if (cmd == "playout") {  // playout <nodes> fen ...: he plays the position out against himself
+            long long nl;
+            is >> nl;
+            Board b;
+            if (!load_position(b, is)) { std::cout << "error bad position" << std::endl; continue; }
+            std::ostringstream os;
+            double res = 0.5;
+            int streak = 0, last_sign = 0;
+            std::vector<std::string> fens;
+            for (int ply = 0; ply < 200; ply++) {
+                std::vector<Move> mv, legal;
+                b.gen(mv, false);
+                for (Move m : mv) { Undo u; if (b.make(m, u)) { b.unmake(m, u); legal.push_back(m); } }
+                if (legal.empty()) { res = b.in_check() ? (b.side == WHITE ? 0.0 : 1.0) : 0.5; break; }
+                if (b.halfmove >= 100 || b.insufficient() || (b.halfmove >= 4 && b.repetition())) { res = 0.5; break; }
+                S.b = b; S.root_board = b; S.root_hist = (int)b.hist.size();
+                S.nodes = 0; S.armed = false; S.node_limit = nl;
+                S.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                S.order(legal, 0, 0);
+                std::vector<int> sc;
+                int d = S.root(legal, 64, 0, sc);
+                S.node_limit = 0;
+                (void)d;
+                Move best = legal[0];
+                int bs = sc.empty() ? 0 : sc[0];
+                int white_view = b.side == WHITE ? bs : -bs;
+                int sign = white_view > 700 ? 1 : (white_view < -700 ? -1 : 0);
+                if (sign != 0 && sign == last_sign) streak++; else streak = sign != 0 ? 1 : 0;
+                last_sign = sign;
+                if (streak >= 4) { res = sign > 0 ? 1.0 : 0.0; break; }
+                if (!b.in_check() && !(b.sq[mto(best)] || (mflags(best) & 2))) {
+                    // remember quiet positions on the way, with their fen
+                    std::ostringstream f;
+                    for (int r = 7; r >= 0; r--) {
+                        int e = 0;
+                        for (int c2 = 0; c2 < 8; c2++) {
+                            int x = b.sq[r * 8 + c2];
+                            if (!x) { e++; continue; }
+                            if (e) { f << e; e = 0; }
+                            char ch = "?pnbrqk"[x & 7];
+                            f << (char)((x >> 3) == WHITE ? toupper(ch) : ch);
+                        }
+                        if (e) f << e;
+                        if (r) f << '/';
+                    }
+                    f << (b.side == WHITE ? " w " : " b ");
+                    std::string cs;
+                    if (b.castling & 1) cs += 'K';
+                    if (b.castling & 2) cs += 'Q';
+                    if (b.castling & 4) cs += 'k';
+                    if (b.castling & 8) cs += 'q';
+                    f << (cs.empty() ? "-" : cs) << " - 0 1";
+                    fens.push_back(f.str());
+                }
+                Undo u;
+                b.make(best, u);
+            }
+            os << "playout " << res;
+            for (auto &f : fens) os << "|" << f;
+            std::cout << os.str() << std::endl;
+        } else if (cmd == "setw") {  // setw mg0..mg(NF-1) eg0..eg(NF-1)
+            for (int i = 0; i < NF; i++) is >> W_MG[i];
+            for (int i = 0; i < NF; i++) is >> W_EG[i];
+            tt_init(64);
+            std::cout << "ok" << std::endl;
+        } else if (cmd == "extra") {  // extra on|off (off = the plain PeSTO judgment)
+            std::string v; is >> v; g_use_extra = (v != "off");
+            tt_init(64);
+            std::cout << "ok" << std::endl;
         } else if (cmd == "eval") {
             Board b;
             if (!load_position(b, is)) { std::cout << "error bad position" << std::endl; continue; }

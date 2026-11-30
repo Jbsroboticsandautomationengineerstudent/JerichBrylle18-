@@ -27,13 +27,14 @@ It plays like a person, not like a machine:
 
 ## Strength (measured against Stockfish 16 with its UCI_Elo limit)
 
-| Setting | Time control | Strength on Stockfish's UCI_Elo scale |
+| Tier | Time control | Strength on Stockfish's UCI_Elo scale |
 |---|---|---|
-| `Strength_Preset Max` (default) with the fast core | blitz 3+0 | ≈ 2225 (95 % CI 2110-2340) |
-| `Strength_Preset Max` (default) with the fast core | bullet 1+0 | ≈ 1830 (20 games) |
-| Python calculation only (`Fast_Core false`) | blitz 3+0 | ≈ 1990 |
+| Master (default) | blitz 3+0 | ≈ 2385 (95 % CI 2220-2550) |
+| Master (default) | bullet 1+0 | ≈ 2185 (95 % CI 2020-2350) |
 
-This is not a Chess.com or FIDE rating. Details: [VERIFICATION.md](VERIFICATION.md).
+Tiers Novice, Class E, D, C, B, A and Expert are calibrated so his average error per move matches
+real rated players in that band (see SPEC D-43). Not a Chess.com or FIDE rating. Details:
+[VERIFICATION.md](VERIFICATION.md).
 
 ## The fast core
 
@@ -63,7 +64,7 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `Strength_Preset` | Max | 400 / 600 / 800 / 1000 / 1300 / 1500 / Max / Custom |
+| `Strength_Preset` | Master | Novice / Class_E / Class_D / Class_C / Class_B / Class_A / Expert / Master / Custom |
 | `Target_ELO` | 1987 | raw strength dial 400-2800, used only when Strength_Preset = Custom |
 | `Personality_Mode` | DarkHumble_Observer | also Thrift_Arbitrage, Skate_Flow, Faith_Resilient, GM_Hybrid |
 | `Fischer_Blend` / `Carlsen_Blend` / `Sindarov_Blend` | 33 / 34 / 33 | style mix |

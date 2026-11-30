@@ -542,6 +542,7 @@ def test_fast_core():
         return n
     rng = random.Random(12)
     bad_perft = bad_eval = n = 0
+    ask("extra off")  # compare the shared PeSTO judgment; the tuned extra terms live only in the core
     for _ in range(200):
         b = chess.Board()
         for _ in range(rng.randint(0, 120)):
@@ -556,6 +557,7 @@ def test_fast_core():
             bad_perft += 1
         if int(ask("eval fen " + b.fen()).split()[1]) != CC.evaluate(b):
             bad_eval += 1
+    ask("extra on")
     kiwi = int(ask("perft 3 fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1").split()[1])
     t = time.perf_counter()
     r = ask("score 40 64 1000 fen r2q1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10").split()

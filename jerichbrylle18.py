@@ -61,9 +61,9 @@ scan = chess.scan_forward
 # ---------------------------------------------------------------------------
 ELO_ANCHORS = [400, 1200, 1987, 2400, 2700, 2800]
 ELO_TABLE = {
-    "delta_base": [400, 250, 45, 20, 15, 15],        # cp tolerance window
+    "delta_base": [400, 110, 25, 18, 15, 15],        # cp tolerance window (D-43: fitted to human error shape)
     "beta": [0.15, 0.30, 0.55, 0.75, 0.85, 0.87],    # weight of network value in J_final
-    "p_blink_ct": [0.10, 0.05, 0.02, 0.004, 0.002, 0.0015],  # blink prob. in complex/tired spots
+    "p_blink_ct": [0.10, 0.12, 0.05, 0.01, 0.002, 0.0015],  # blink prob. in complex/tired spots (D-43)
     "delta_blink": [700, 450, 220, 150, 120, 110],   # cp upper edge of an admissible oversight
     "phi": [0.55, 0.80, 0.93, 0.98, 1.0, 1.0],       # SEE fidelity (fallback)
     "sigma_mood": [0.12, 0.11, 0.10, 0.08, 0.06, 0.05],
@@ -99,15 +99,28 @@ SCALE = {"ctrl": 1.7349, "thrift": 2.0972, "psych": 0.2103, "skate": 0.4348,
 LATENT_SCALE = {P: 0.7635, N: 0.5527, B: 0.4375, R: 0.8504, Q: 0.6045}
 # Strength ceilings (Stockfish-16 UCI_Elo scale). Fallback MEASURED (see VERIFICATION.md);
 # network ceiling is unmeasured until the user runs the gauntlet with a model.
-CEILING = {"fallback": 2225, "network": 2800}
-CEILING_STATUS = {"fallback": "MEASURED with the fast core at Max, 3+0: 10/20 vs Stockfish 16 UCI_Elo 2200, "
-                              "6/20 vs 2400, CI 2110-2340; 1+0: ~1830 (20 games)",
+CEILING = {"fallback": 2385, "network": 2800}
+CEILING_STATUS = {"fallback": "MEASURED at Master with the fast core and tuned judgment, 3+0: 4.5/10 vs Stockfish 16 "
+                              "UCI_Elo 2400, 2.5/10 vs 2600, CI 2220-2550; 1+0: ~2185 (CI 2020-2350)",
                   "network": "UNMEASURED - run audit_and_evolve.py with your model"}
 
 # Strength_Preset -> internal Target_ELO dial, so the preset is close to the real strength (D-36).
 # 1500 and Max MEASURED vs Stockfish 16 (UCI_Elo scale); 1000 from a JB-vs-JB ladder anchored there;
 # 400-800 ESTIMATED from the same ladder (self-play ladders exaggerate gaps; not checked vs humans).
 PRESET_DIAL = {"400": 1000, "600": 1100, "800": 1200, "1000": 1385, "1300": 1650, "1500": 1830, "max": 2800}
+# Tier classes (D-43): the name a player would recognise -> his internal dial (calibrated in VERIFICATION.md).
+TIERS = [  # (UCI value, internal dial, rating band on the Chess.com-style scale, what the tier means)
+    ("Novice", 850, "below 1000", "learning how the pieces move; one-move blunders are common"),
+    ("Class_E", 1050, "1000-1199", "basic tactical awareness and simple endgames"),
+    ("Class_D", 1200, "1200-1399", "fewer big blunders, still misses two-move tactics"),
+    ("Class_C", 1380, "1400-1599", "solid fundamentals and basic positional understanding"),
+    ("Class_B", 1500, "1600-1799", "clear opening and middlegame plans"),
+    ("Class_A", 1650, "1800-1999", "sharper calculation and endgame skill"),
+    ("Expert", 1800, "2000-2199", "deep tactical and strategic knowledge"),
+    ("Master", 2800, "2200+", "his full strength, the Grandmaster of his own world"),
+]
+for _name, _dial, _band, _meaning in TIERS:
+    PRESET_DIAL[_name.lower()] = _dial
 
 BASES = {  # order: ctrl, thrift, psych, skate, hack, faith, pioneer (section 4.4 I)
     "Fischer": [0.26, 0.10, 0.10, 0.08, 0.22, 0.06, 0.18],
@@ -1439,7 +1452,7 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Strength_Preset": "Max",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Strength_Preset": "Master",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
@@ -2152,6 +2165,8 @@ class JB18Core:
         capped at min(0.2 T_rem, T_rem - margin). Returns total seconds (compute included)."""
         mode = clock.get("mode", "none")
         tau_motor = self.rng.uniform(0.15, 0.45)
+        if mode == "clock":  # a bullet player's hand is faster: scale the motor time with the clock (D-44)
+            tau_motor *= min(1.0, max(0.35, (self.max_clock or clock.get("my_time", 180.0)) / 180.0))
         xi = math.exp(self.rng.gauss(-C["ln_sigma"] ** 2 / 2, C["ln_sigma"]))
         expo = math.exp(C["k1"] * H_pi + C["k2"] * dn - C["k3"] * ff - C["k4"] * bd)
         if not self.opts["Human_Clock_Enabled"] or mode in ("none", "infinite", "depth", "nodes"):
@@ -2317,8 +2332,8 @@ class UCIEngine:
         self.send("option name Learning type check default true")
         self.send("option name Jerich_Gambit type check default true")
         self.send("option name Fast_Core type check default true")
-        self.send("option name Strength_Preset type combo default Max var Custom var 400 var 600 var 800"
-                  " var 1000 var 1300 var 1500 var Max")
+        self.send("option name Strength_Preset type combo default Master " +
+                  " ".join("var " + t[0] for t in TIERS) + " var Custom")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):
             self.send("option name %s type spin default %d min 0 max 100" % (nm, d))
         self.send("option name Seed type spin default 0 min 0 max 2147483647")

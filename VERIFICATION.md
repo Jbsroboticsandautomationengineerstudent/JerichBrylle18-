@@ -40,6 +40,25 @@ hack: dark-square holes f6/h6 around a king without its dark bishop, vs the star
 An earlier run of test 9 **failed** (the brief's cap alone flagged at move 62 of a 1+0 game);
 fixed by D-29 (sudden-death reserve + time-scramble path) and re-run above.
 
+## Update 6: tuned judgment, tiers, bullet (D-42..D-45)
+
+**Master vs Stockfish 16** (100 ms/move, no random opening moves, 2 matches on 2 shared cores):
+
+| Time control | Opponent | Score | As White | As Black |
+|---|---|---|---|---|
+| Blitz 3+0 | SF 2400 | 4.5/10 | 3/5 | 1.5/5 |
+| Blitz 3+0 | SF 2600 | 2.5/10 | 1/5 | 1.5/5 |
+| Bullet 1+0 | SF 2200 | 4/10 | 1/5 | 3/5 |
+| Bullet 1+0 | SF 2400 | 3/10 | 2/5 | 1/5 |
+
+**Blitz ≈ 2385 (CI 2220–2550, was ≈ 2225); bullet ≈ 2185 (CI 2020–2350, was ≈ 1830)** on Stockfish's
+UCI_Elo scale. No losses on time. White/Black totals 7/20 vs 7/20 - the earlier colour gap is gone.
+
+Judgment study: 3 rounds of play-outs (16,000 positions each from 20,058 rated human games), core
+vs core at 60 ms/move from human openings: round 1 vs plain 184/320, round 2 vs round 1 135/240,
+round 3 vs round 2 118.5/240 (stopped). Tier calibration: see SPEC D-43 (6-8 games per tier; ±10
+cp noise on the averages). Tests: 15/15 in 152 s.
+
 ## Update 5: the fast calculation core (D-41)
 
 The calculation now runs in C++ (`core/`), 4-9 million positions/s instead of ~50 thousand, depth
