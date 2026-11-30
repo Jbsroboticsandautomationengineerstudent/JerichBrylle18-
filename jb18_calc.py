@@ -571,3 +571,160 @@ class HumanCalc:
         if len(ECACHE) > 250000:
             ECACHE.clear()
         return self.root(b, moves, order, max_depth, window)
+
+
+# ---------------------------------------------------------------------------
+# Fast calculation core (D-41): the same calculation, compiled (core/jb18core.cpp).
+# One helper process per engine, kept for the whole session (its memory of the game persists).
+# Falls back to the Python HumanCalc above if the helper is missing or fails.
+# ---------------------------------------------------------------------------
+import os as _os
+import subprocess as _sp
+import sys as _sys
+import threading as _th
+
+_HERE = _os.path.dirname(_os.path.abspath(__file__))
+
+
+def core_path():
+    cand = []
+    if _sys.platform.startswith("win"):
+        cand.append(_os.path.join(_HERE, "core", "jb18core.exe"))
+    elif _sys.platform == "darwin":
+        cand.append(_os.path.join(_HERE, "core", "jb18core-mac"))
+    else:
+        cand.append(_os.path.join(_HERE, "core", "jb18core-linux"))
+    cand.append(_os.path.join(_HERE, "core", "jb18core"))
+    for c in cand:
+        if _os.path.isfile(c) and _os.access(c, _os.X_OK):
+            return c
+    return None
+
+
+class FastCore:
+    def __init__(self, path):
+        flags = 0x08000000 if _sys.platform.startswith("win") else 0  # CREATE_NO_WINDOW
+        self.p = _sp.Popen([path], stdin=_sp.PIPE, stdout=_sp.PIPE, stderr=_sp.DEVNULL, text=True, bufsize=1,
+                           creationflags=flags)
+        self.lock = _th.Lock()
+        self.ok = self._ask("isready") == "readyok"
+
+    def _ask(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return self.p.stdout.readline().strip()
+
+    def newgame(self):
+        with self.lock:
+            self._ask("newgame")
+
+    def score(self, b, window, max_depth, ms, stop_ev=None):
+        root = b.root()
+        cmd = "score %d %d %d fen %s" % (int(window), int(max_depth), max(1, int(ms)), root.fen())
+        if b.move_stack:
+            cmd += " moves " + " ".join(m.uci() for m in b.move_stack)
+        with self.lock:
+            done = _th.Event()
+
+            def watch():
+                while not done.wait(0.01):
+                    if stop_ev is not None and stop_ev.is_set():
+                        try:
+                            self.p.stdin.write("stop\n")
+                            self.p.stdin.flush()
+                        except Exception:
+                            pass
+                        return
+            w = _th.Thread(target=watch, daemon=True)
+            w.start()
+            try:
+                line = self._ask(cmd)
+            finally:
+                done.set()
+        parts = line.split()
+        if not parts or parts[0] != "result":
+            raise RuntimeError("core: " + line)
+        depth, nodes, seld = int(parts[1]), int(parts[2]), int(parts[3])
+        sc = {}
+        for i in range(4, len(parts) - 1, 2):
+            sc[parts[i]] = int(parts[i + 1])
+        return sc, depth, nodes, seld
+
+    def close(self):
+        try:
+            self.p.stdin.write("quit\n")
+            self.p.stdin.flush()
+        except Exception:
+            pass
+
+
+_CORE = None
+_CORE_FAILED = False
+
+
+def get_core():
+    global _CORE, _CORE_FAILED
+    if _CORE is not None or _CORE_FAILED:
+        return _CORE
+    path = core_path()
+    if not path:
+        _CORE_FAILED = True
+        return None
+    try:
+        c = FastCore(path)
+        if c.ok:
+            _CORE = c
+        else:
+            _CORE_FAILED = True
+    except Exception:
+        _CORE_FAILED = True
+    return _CORE
+
+
+class FastCalc:
+    """Same interface as HumanCalc, answered by the compiled core."""
+
+    def __init__(self, core, deadline, stop_ev=None):
+        self.core = core
+        self.deadline = deadline
+        self.stop_ev = stop_ev
+        self.nodes = 0
+        self.seldepth = 0
+
+    def run(self, b, moves, order, max_depth, window):
+        global _CORE, _CORE_FAILED
+        ms = max(1, int(1000 * (self.deadline - time.perf_counter())))
+        try:
+            sc, depth, self.nodes, self.seldepth = self.core.score(b, window, max_depth, ms, self.stop_ev)
+        except Exception:
+            # the fast core failed: never again this session, and finish this move with the Python calculation
+            _CORE, _CORE_FAILED = None, True
+            hc = HumanCalc(self.deadline, self.stop_ev, None)
+            res = hc.run(b, moves, order, max_depth, window)
+            self.nodes = hc.nodes
+            return res
+        out = {}
+        for m in moves:
+            v = sc.get(m.uci())
+            if v is None or v <= -INF // 2:
+                return {}, 0
+            out[m] = v
+        return out, depth
+
+
+def make_calc(deadline, stop_ev=None, see_fn=None, tt=None, history=None, use_core=True):
+    """His calculation: the fast core when available, otherwise the Python version."""
+
+    if use_core:
+        core = get_core()
+        if core is not None:
+            return FastCalc(core, deadline, stop_ev)
+    return HumanCalc(deadline, stop_ev, see_fn, tt=tt, history=history)
+
+
+def core_newgame():
+    if _CORE is not None:
+        try:
+            _CORE.newgame()
+        except Exception:
+            pass

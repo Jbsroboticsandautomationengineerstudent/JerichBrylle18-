@@ -32,7 +32,7 @@ import numpy as np
 import chess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from jb18_calc import HumanCalc  # noqa: E402  (human calculation layer, D-31)
+from jb18_calc import make_calc, core_newgame, core_path  # noqa: E402  (calculation, D-31/D-41)
 from jb18_book import Book, Memory, style_scores, build_signature, key_of  # noqa: E402  (D-32/D-33/D-38)
 
 try:  # optional, guarded
@@ -99,9 +99,9 @@ SCALE = {"ctrl": 1.7349, "thrift": 2.0972, "psych": 0.2103, "skate": 0.4348,
 LATENT_SCALE = {P: 0.7635, N: 0.5527, B: 0.4375, R: 0.8504, Q: 0.6045}
 # Strength ceilings (Stockfish-16 UCI_Elo scale). Fallback MEASURED (see VERIFICATION.md);
 # network ceiling is unmeasured until the user runs the gauntlet with a model.
-CEILING = {"fallback": 1985, "network": 2800}
-CEILING_STATUS = {"fallback": "MEASURED at Max, 3+0: 7/20 vs Stockfish 16 UCI_Elo 2000/2200, CI 1820-2150; "
-                              "1+0: ~1780 (CI 1560-2000)",
+CEILING = {"fallback": 2225, "network": 2800}
+CEILING_STATUS = {"fallback": "MEASURED with the fast core at Max, 3+0: 10/20 vs Stockfish 16 UCI_Elo 2200, "
+                              "6/20 vs 2400, CI 2110-2340; 1+0: ~1830 (20 games)",
                   "network": "UNMEASURED - run audit_and_evolve.py with your model"}
 
 # Strength_Preset -> internal Target_ELO dial, so the preset is close to the real strength (D-36).
@@ -1439,7 +1439,7 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Strength_Preset": "Max",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Strength_Preset": "Max",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
@@ -1576,6 +1576,8 @@ class JB18Core:
         self.eta = C["mu_focus"] + C["ou_reset"] * (self.eta - C["mu_focus"])
         self.max_clock = 0.0
         self.calc_tt, self.calc_hist = {}, {}  # his memory of this game's calculations
+        if self.opts.get("Fast_Core", True):
+            core_newgame()
         self.draw_mood(redraw=True)
         # a favourite, not a habit: most games he brings the Jerich Gambit, some days he does not (D-38)
         self.jerich_today = self.rng.random() < 0.75
@@ -1717,7 +1719,8 @@ class JB18Core:
                 planned_used = True
             if len(self.calc_tt) > 400000:
                 self.calc_tt.clear()
-            hc = HumanCalc(t0 + budget_t, self.stop_ev, see_move, tt=self.calc_tt, history=self.calc_hist)
+            hc = make_calc(t0 + budget_t, self.stop_ev, see_move, tt=self.calc_tt, history=self.calc_hist,
+                           use_core=self.opts["Fast_Core"])
             max_d = int(round(elo_param("calc_depth", elo)))
             if theory:
                 max_d = min(max_d, 3)  # known ground: a quick sanity check is enough
@@ -1927,7 +1930,9 @@ class JB18Core:
         for e in cand:
             m = e["m"]
             extra = hangs[m] - base_hang  # material this move NEWLY offers, beyond existing tension
-            if not calc_depth or work.is_capture(m) or m in perceived or value[m] < v_best - delta_eff:
+            # a trap only when he has seen it deeply and it costs nothing: as good as his best move (D-34b)
+            if calc_depth < 6 or work.is_capture(m) or m in perceived or value[m] < v_best - min(delta_eff, 10.0) \
+                    or v_best < -150:
                 continue
             if extra >= 250 or (extra >= 100 and work.ply() < 24):  # piece offer, or an opening gambit pawn
                 e["bait"], e["glance"] = wb * math.tanh(extra / 300.0), extra
@@ -2287,8 +2292,9 @@ class UCIEngine:
         self.core.ensure_models()
         mode = self.core.mode()
         self.send("info string %s | mode %s | %s" % (ENGINE_NAME, mode, self.core.net_status))
-        if mode == "fallback":
-            self.send("info string fallback gate is pure Python and far weaker than network mode")
+        cp = core_path() if self.core.opts["Fast_Core"] else None
+        self.send("info string calculation: %s" % ("fast core (%s)" % os.path.basename(cp) if cp
+                                                   else "Python (no fast core found)"))
         eff, clamped, ceil = self.core.effective_elo()
         if clamped:
             self.send("info string strength dial %d exceeds the %s ceiling %d (%s); real strength is capped near %d,"
@@ -2310,6 +2316,7 @@ class UCIEngine:
         self.send("option name Opening_Knowledge type check default true")
         self.send("option name Learning type check default true")
         self.send("option name Jerich_Gambit type check default true")
+        self.send("option name Fast_Core type check default true")
         self.send("option name Strength_Preset type combo default Max var Custom var 400 var 600 var 800"
                   " var 1000 var 1300 var 1500 var Max")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):

@@ -20,9 +20,9 @@
   "seed": 7,
   "generated": "2026-11-30 14:48:10",
   "ceiling": {
-    "fallback": 1985
+    "fallback": 2225
   },
   "ceiling_status": {
-    "fallback": "MEASURED at Max, 3+0: 7/20 vs Stockfish 16 UCI_Elo 2000/2200, CI 1820-2150; 1+0: ~1780 (CI 1560-2000)"
+    "fallback": "MEASURED with the fast core at Max, 3+0: 10/20 vs Stockfish 16 UCI_Elo 2200, 6/20 vs 2400, CI 2110-2340; 1+0: ~1830 (20 games)"
   }
 }

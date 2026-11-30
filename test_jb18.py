@@ -517,6 +517,57 @@ def test_signature():
            "2.d4 %d/5, 5...Na5 %d/5; Jerich days %d/40 games" % (len(sig), conflicts or "none", *hits, days))
 
 
+def test_fast_core():
+    """D-41: the compiled core agrees with the Python rules and evaluation, and is much faster."""
+    import jb18_calc as CC
+    path = CC.core_path()
+    if not path:
+        report("15 Fast core (D-41)", False, "no core binary for this platform in core/")
+        return
+    p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def ask(x):
+        p.stdin.write(x + "\n")
+        p.stdin.flush()
+        return p.stdout.readline().strip()
+
+    def perft_py(b, d):
+        if d == 0:
+            return 1
+        n = 0
+        for m in b.legal_moves:
+            b.push(m)
+            n += perft_py(b, d - 1)
+            b.pop()
+        return n
+    rng = random.Random(12)
+    bad_perft = bad_eval = n = 0
+    for _ in range(200):
+        b = chess.Board()
+        for _ in range(rng.randint(0, 120)):
+            ms = list(b.legal_moves)
+            if not ms:
+                break
+            b.push(rng.choice(ms))
+        if b.is_game_over():
+            continue
+        n += 1
+        if int(ask("perft 2 fen " + b.fen()).split()[1]) != perft_py(b, 2):
+            bad_perft += 1
+        if int(ask("eval fen " + b.fen()).split()[1]) != CC.evaluate(b):
+            bad_eval += 1
+    kiwi = int(ask("perft 3 fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1").split()[1])
+    t = time.perf_counter()
+    r = ask("score 40 64 1000 fen r2q1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10").split()
+    el = time.perf_counter() - t
+    nps = int(r[2]) / el
+    p.stdin.write("quit\n")
+    p.stdin.flush()
+    ok = bad_perft == 0 and bad_eval == 0 and kiwi == 97862 and nps > 500000
+    report("15 Fast core (D-41)", ok, "%s: %d random positions, perft mismatches %d, eval mismatches %d, kiwipete perft3 %d; "
+           "1 s middlegame: depth %s, %.1fM positions/s" % (os.path.basename(path), n, bad_perft, bad_eval, kiwi, r[1], nps / 1e6))
+
+
 def main():
     quick = "--quick" in sys.argv
     t0 = time.time()
@@ -532,6 +583,7 @@ def main():
     test_calc()
     test_openings_learning()
     test_signature()
+    test_fast_core()
     print("-" * 70)
     print("%d/%d passed in %.0fs" % (sum(1 for r in RESULTS if r[1]), len(RESULTS), time.time() - t0))
 

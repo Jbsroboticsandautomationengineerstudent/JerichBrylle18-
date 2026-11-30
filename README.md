@@ -29,13 +29,18 @@ It plays like a person, not like a machine:
 
 | Setting | Time control | Strength on Stockfish's UCI_Elo scale |
 |---|---|---|
-| `Strength_Preset Max` (default) | blitz 3+0 | ≈ 1985 (95 % CI 1820-2150) |
-| `Strength_Preset Max` (default) | bullet 1+0 | ≈ 1780 (95 % CI 1560-2000) |
-| `Strength_Preset 1500` | 3+2 | ≈ 1500 (5/10 vs SF 1500) |
-| `Strength_Preset 400 ... 1000` | | estimated from a self-play ladder (not measured vs humans) |
+| `Strength_Preset Max` (default) with the fast core | blitz 3+0 | ≈ 2225 (95 % CI 2110-2340) |
+| `Strength_Preset Max` (default) with the fast core | bullet 1+0 | ≈ 1830 (20 games) |
+| Python calculation only (`Fast_Core false`) | blitz 3+0 | ≈ 1990 |
 
-This is not a Chess.com or FIDE rating. Python limits his speed, so longer games suit him best.
-Details: [VERIFICATION.md](VERIFICATION.md).
+This is not a Chess.com or FIDE rating. Details: [VERIFICATION.md](VERIFICATION.md).
+
+## The fast core
+
+His calculation (the look-ahead) also exists as a small C++ program in `core/` (prebuilt for
+Windows and Linux; build notes in [core/BUILD.md](core/BUILD.md)). It gives the same answers as the
+Python version - same evaluation, same rules - about 80× faster. His personality, openings, the
+Jerich Gambit, moods and timing stay in Python. If the core is missing he simply calculates in Python.
 
 ## Install
 

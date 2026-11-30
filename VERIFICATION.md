@@ -40,6 +40,25 @@ hack: dark-square holes f6/h6 around a king without its dark bishop, vs the star
 An earlier run of test 9 **failed** (the brief's cap alone flagged at move 62 of a 1+0 game);
 fixed by D-29 (sudden-death reserve + time-scramble path) and re-run above.
 
+## Update 5: the fast calculation core (D-41)
+
+The calculation now runs in C++ (`core/`), 4-9 million positions/s instead of ~50 thousand, depth
+8-12 instead of 4-6. Same evaluation (equal on 2,927 random positions) and the same move rules
+(perft equal on standard test positions and 350 random ones). Personality layer unchanged.
+
+Max, Stockfish 16 at 100 ms/move, no random opening moves, 2 matches sharing 2 CPU cores:
+
+| Time control | vs SF 2000 | vs SF 2200 | vs SF 2400 | Strength (SF16 UCI_Elo scale) |
+|---|---|---|---|---|
+| Blitz 3+0 | | 10/20 | 6/20 | **≈ 2225, CI 2110–2340** (was ≈ 1990) |
+| Bullet 1+0 | 2.5/10 | 2/10 | | ≈ 1830 (20 games, wide uncertainty) |
+
+The first blitz set showed White 1.5/10 vs Black 6/10; a move-by-move check of 3 more White games
+(2.5/3) found no colour bug but found two trap-move blunders, fixed by D-34b; the second set was
+closer (White 3/10, Black 5.5/10). He still does somewhat better as Black (Jerich Gambit Black lines); not yet explained. Gain from the core: about
++235 in blitz - less than the +400-600 hoped: with a simple evaluation, extra depth pays off less.
+Bullet is limited by the clock: after ~50 moves of 1+0 he has ~0.1 s per move.
+
 ## Update 4: the Jerich Gambit (D-38), king safety and PyPy tested (D-39, D-40)
 
 With the Jerich Gambit on and no random opening moves, Max, 3+0 vs Stockfish 16 UCI_Elo 2000:
