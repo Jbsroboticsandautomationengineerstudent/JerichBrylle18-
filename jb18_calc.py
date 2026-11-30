@@ -6,14 +6,17 @@ How a club player actually thinks: look at the candidate moves, then calculate t
 forcing lines - "if I go here, what does he capture / check / threaten, and what then?" -
 until the position goes quiet. No neural network, no external engine; plain Python.
 
-  * Evaluation: tapered material + piece-square tables (the public PeSTO values,
-    Ronald Friederich, Chess Programming Wiki) plus a small pawn-structure term.
-  * Calculation: iterative deepening, alpha-beta over legal moves to a human depth
-    set by Target_ELO, check extension, then a capture-only "quiet-down" search
-    (quiescence) that skips captures losing material by SEE.
-  * Threshold multi-line: every root move is scored down to (best - window), so the
-    Stage-1 tolerance window and the human blink still see honest values for all
-    near-best moves.
+  * Evaluation: tuned tapered material + piece-square tables (the public PeSTO values,
+    Ronald Friederich, Chess Programming Wiki), updated incrementally move by move, plus
+    endgame knowledge where tables are blind: rule of the square, mating a bare king, draw scaling.
+    (Untuned extra terms - mobility, king attack, pawn structure - were MEASURED to play worse
+    and are not used.)
+  * Calculation: iterative deepening with principal-variation search, null move ("even if I pass,
+    is he still in trouble?"), late-move reductions, futility pruning, killer/history ordering,
+    aspiration windows, check extension, then a capture-only "quiet-down" search that skips
+    captures losing material by SEE. The game's calculations are remembered between moves.
+  * Threshold multi-line: root moves are scored down to (best - window) so his tolerance window
+    and Stage 2 personality choice see honest values for all near-best moves.
   * Time: bounded by a deadline and by the UCI stop flag; the last finished depth is used.
 """
 from __future__ import annotations
@@ -88,44 +91,155 @@ for _pt in range(1, 7):
 FILES = chess.BB_FILES
 
 
-def evaluate(b):
-    """Static evaluation in cp from the side to move's point of view."""
-    mg = [0, 0]
-    eg = [0, 0]
+# ---------------------------------------------------------------------------
+# Precomputed masks for the positional terms
+# ---------------------------------------------------------------------------
+BB_ALL = chess.BB_ALL
+FILE_A, FILE_H = chess.BB_FILE_A, chess.BB_FILE_H
+ADJ_FILES = [(FILES[f - 1] if f > 0 else 0) | (FILES[f + 1] if f < 7 else 0) for f in range(8)]
+PASSED_MASK = {WHITE: [0] * 64, BLACK: [0] * 64}
+for _sq in range(64):
+    _f, _r = _sq & 7, _sq >> 3
+    span = FILES[_f] | ADJ_FILES[_f]
+    ahead_w = 0
+    for rr in range(_r + 1, 8):
+        ahead_w |= chess.BB_RANKS[rr]
+    ahead_b = 0
+    for rr in range(0, _r):
+        ahead_b |= chess.BB_RANKS[rr]
+    PASSED_MASK[WHITE][_sq] = span & ahead_w
+    PASSED_MASK[BLACK][_sq] = span & ahead_b
+CENTER_DIST = [max(3 - (s & 7), (s & 7) - 4) + max(3 - (s >> 3), (s >> 3) - 4) for s in range(64)]
+
+
+def _kdist(a, b):
+    return max(abs((a & 7) - (b & 7)), abs((a >> 3) - (b >> 3)))
+
+
+def material_pst(b):
+    """Fast part: tapered material + PST, White's view, plus the phase (0..24)."""
+    mgw = egw = mgb = egb = 0
     phase = 0
+    occw, occb = b.occupied_co[WHITE], b.occupied_co[BLACK]
+    MW, EW, MB, EB = MG[WHITE], EG[WHITE], MG[BLACK], EG[BLACK]
+    for pt, mask in ((P, b.pawns), (N, b.knights), (B, b.bishops), (R, b.rooks), (Q, b.queens), (K, b.kings)):
+        if not mask:
+            continue
+        tm, te = MW[pt], EW[pt]
+        for sq in scan(mask & occw):
+            mgw += tm[sq]
+            egw += te[sq]
+            phase += PHASE_INC[pt]
+        tm, te = MB[pt], EB[pt]
+        for sq in scan(mask & occb):
+            mgb += tm[sq]
+            egb += te[sq]
+            phase += PHASE_INC[pt]
+    return mgw - mgb, egw - egb, min(phase, 24)
+
+
+def move_delta(b, m):
+    """Change of (mg, eg, phase), White's view, caused by move m (board before the move)."""
+    if not m:
+        return 0, 0, 0
+    color = b.turn
+    sgn = 1 if color == WHITE else -1
+    frm, to = m.from_square, m.to_square
+    pt = b.piece_type_at(frm)
+    M, E = MG[color], EG[color]
+    mgd = egd = phd = 0
+    if pt == K and b.is_castling(m):
+        rank = frm & 56
+        if (to & 7) > (frm & 7) or (b.piece_type_at(to) == R and (to & 7) == 7):
+            kto, rfrom, rto = rank + 6, rank + 7, rank + 5
+        else:
+            kto, rfrom, rto = rank + 2, rank + 0, rank + 3
+        mgd = M[K][kto] - M[K][frm] + M[R][rto] - M[R][rfrom]
+        egd = E[K][kto] - E[K][frm] + E[R][rto] - E[R][rfrom]
+        return sgn * mgd, sgn * egd, 0
+    newpt = m.promotion or pt
+    mgd = M[newpt][to] - M[pt][frm]
+    egd = E[newpt][to] - E[pt][frm]
+    if m.promotion:
+        phd += PHASE_INC[m.promotion]
+    cpt = b.piece_type_at(to)
+    capsq = to
+    if cpt is None and pt == P and (frm & 7) != (to & 7):
+        cpt = P
+        capsq = to - 8 if color == WHITE else to + 8
+    if cpt:
+        oc = not color
+        mgd += MG[oc][cpt][capsq]
+        egd += EG[oc][cpt][capsq]
+        phd -= PHASE_INC[cpt]
+    return sgn * mgd, sgn * egd, phd
+
+
+def taper(st, turn):
+    mg, eg, ph = st
+    ph = 24 if ph > 24 else (0 if ph < 0 else ph)
+    s = (mg * ph + eg * (24 - ph)) // 24
+    return (s if turn == WHITE else -s) + 10
+
+
+def evaluate_fast(b, st=None):
+    return taper(st if st is not None else material_pst(b), b.turn)
+
+
+def evaluate(b, st=None):
+    """Static evaluation in cp, side to move's view: tuned PeSTO material + piece-square tables
+    (his trusted sense of the pieces), plus endgame knowledge only where tables are blind:
+    the rule of the square in pawn endings, driving a bare king to the edge, and draw scaling."""
+    stv = st if st is not None else material_pst(b)
+    ph = stv[2]
+    base = taper(stv, b.turn)
+    if ph > 7:
+        return base
+    s = base - 10 if b.turn == WHITE else -(base - 10)  # White's view
+    occ_w, occ_b = b.occupied_co[WHITE], b.occupied_co[BLACK]
+    pawns = {WHITE: b.pawns & occ_w, BLACK: b.pawns & occ_b}
+    kings = {WHITE: b.king(WHITE), BLACK: b.king(BLACK)}
+    npm = {}
+    for color, c_occ in ((WHITE, occ_w), (BLACK, occ_b)):
+        npm[color] = (320 * popcount(b.knights & c_occ) + 330 * popcount(b.bishops & c_occ)
+                      + 500 * popcount(b.rooks & c_occ) + 900 * popcount(b.queens & c_occ))
     for color in (WHITE, BLACK):
-        ci = 0 if color == WHITE else 1
-        occ = b.occupied_co[color]
-        mt, et = MG[color], EG[color]
-        for pt in range(1, 7):
-            mask = b.pieces_mask(pt, color) if pt != K else (b.kings & occ)
-            if not mask:
+        enemy = not color
+        ek = kings[enemy]
+        if npm[enemy] or ek is None:
+            continue
+        sign = 1 if color == WHITE else -1
+        best_run = 0
+        bb_ = pawns[color]
+        while bb_:
+            lsb = bb_ & -bb_
+            sq = lsb.bit_length() - 1
+            bb_ ^= lsb
+            if PASSED_MASK[color][sq] & pawns[enemy]:
                 continue
-            tm, te = mt[pt], et[pt]
-            for sq in scan(mask):
-                mg[ci] += tm[sq]
-                eg[ci] += te[sq]
-                phase += PHASE_INC[pt]
-        # pawn structure: doubled and isolated pawns, bishop pair
-        pawns = b.pawns & occ
-        cnt = [popcount(pawns & FILES[f]) for f in range(8)]
-        for f in range(8):
-            c_ = cnt[f]
-            if not c_:
-                continue
-            if c_ > 1:
-                mg[ci] -= 10 * (c_ - 1)
-                eg[ci] -= 20 * (c_ - 1)
-            if (f == 0 or not cnt[f - 1]) and (f == 7 or not cnt[f + 1]):
-                mg[ci] -= 10 * c_
-                eg[ci] -= 15 * c_
-        if popcount(b.bishops & occ) >= 2:
-            mg[ci] += 25
-            eg[ci] += 45
-    ph = min(phase, 24)
-    s = ((mg[0] - mg[1]) * ph + (eg[0] - eg[1]) * (24 - ph)) // 24
-    s = s if b.turn == WHITE else -s
-    return s + 10  # small side-to-move tempo
+            rr = (sq >> 3) if color == WHITE else 7 - (sq >> 3)
+            prom = (sq & 7) + (56 if color == WHITE else 0)
+            dist = 7 - rr - (1 if rr == 1 else 0)
+            tempo = 0 if b.turn == color else 1
+            if dist < _kdist(ek, prom) - tempo:  # the enemy king cannot catch it
+                best_run = max(best_run, 500 + 20 * rr)
+        s += sign * best_run
+    strong = WHITE if s > 0 else BLACK
+    weak = not strong
+    if not pawns[strong] and npm[strong] - npm[weak] < 400:
+        s //= 8  # a minor piece up without pawns cannot win
+    elif (npm[WHITE] == 330 and npm[BLACK] == 330 and popcount(b.bishops) == 2
+          and popcount(b.occupied & ~b.pawns & ~b.kings) == 2):
+        if bool(b.bishops & occ_w & chess.BB_LIGHT_SQUARES) != bool(b.bishops & occ_b & chess.BB_LIGHT_SQUARES):
+            s //= 2  # opposite-coloured bishops
+    if npm[weak] == 0 and not pawns[weak] and npm[strong] >= 500 and kings[weak] is not None:
+        bonus = 10 * CENTER_DIST[kings[weak]] + 4 * (7 - _kdist(kings[WHITE], kings[BLACK]))
+        s += bonus if strong == WHITE else -bonus
+    return (s if b.turn == WHITE else -s) + 10
+
+
+FULL_EVAL = True
+ECACHE = {}  # evaluation memory, shared across moves (cleared when it grows large)
 
 
 def _see(b, move, see_fn):
@@ -140,29 +254,33 @@ class Timeout(Exception):
 
 
 class HumanCalc:
-    """Selective, depth-limited calculation. One instance per move decision."""
+    """Selective, depth-limited calculation. One instance per move; the transposition table,
+    killers and history can be shared across moves (the player's memory of the game so far)."""
 
-    def __init__(self, deadline, stop_ev=None, see_fn=None, max_ply=24):
+    def __init__(self, deadline, stop_ev=None, see_fn=None, max_ply=40, tt=None, history=None):
         self.deadline = deadline
         self.stop_ev = stop_ev
         self.see_fn = see_fn
         self.nodes = 0
         self.max_ply = max_ply
-        self.tt = {}
-        self.killers = [[None, None] for _ in range(64)]
-        self.history = {}
+        self.tt = tt if tt is not None else {}
+        self.killers = [[None, None] for _ in range(128)]
+        self.history = history if history is not None else {}
         self.seldepth = 0
+        self.armed = False  # the first depth always finishes
+        self.ecache = ECACHE
 
     def _tick(self):
         self.nodes += 1
-        if (self.nodes & 255) == 0:
+        if self.armed and (self.nodes & 127) == 0:
             if time.perf_counter() > self.deadline or (self.stop_ev is not None and self.stop_ev.is_set()):
                 raise Timeout()
 
     # --- move ordering ---------------------------------------------------------
     def _order(self, b, moves, tt_move, ply):
-        k0, k1 = self.killers[ply] if ply < 64 else (None, None)
+        k0, k1 = self.killers[ply] if ply < 128 else (None, None)
         hist = self.history
+        turn = b.turn
         scored = []
         for m in moves:
             if m == tt_move:
@@ -178,13 +296,13 @@ class HumanCalc:
             elif m == k1:
                 s = 7 * 10 ** 5
             else:
-                s = hist.get((b.turn, m.from_square, m.to_square), 0)
+                s = hist.get((turn, m.from_square, m.to_square), 0)
             scored.append((s, m))
         scored.sort(key=lambda x: -x[0])
         return [m for _, m in scored]
 
     # --- quiescence: calculate captures until the position is quiet ---------------
-    def qsearch(self, b, alpha, beta, ply):
+    def qsearch(self, b, alpha, beta, ply, st):
         self._tick()
         if ply > self.seldepth:
             self.seldepth = ply
@@ -193,11 +311,12 @@ class HumanCalc:
             if not moves:
                 return -MATE + ply
             if ply >= self.max_ply:
-                return evaluate(b)
+                return evaluate_fast(b, st)
             best = -INF
             for m in self._order(b, moves, None, ply):
+                d = move_delta(b, m)
                 b.push(m)
-                s = -self.qsearch(b, -beta, -alpha, ply + 1)
+                s = -self.qsearch(b, -beta, -alpha, ply + 1, (st[0] + d[0], st[1] + d[1], st[2] + d[2]))
                 b.pop()
                 if s > best:
                     best = s
@@ -206,8 +325,17 @@ class HumanCalc:
                         if s >= beta:
                             break
             return best
-        stand = evaluate(b)
-        if stand >= beta or ply >= self.max_ply:
+        fast = taper(st, b.turn)
+        if fast - 300 >= beta or fast + 300 <= alpha or ply >= self.max_ply:
+            stand = fast  # lazy: positional terms cannot change the verdict
+        else:
+            ek = b._transposition_key()
+            stand = self.ecache.get(ek)
+            if stand is None:
+                stand = evaluate(b, st) if FULL_EVAL else fast
+                if len(self.ecache) < 300000:
+                    self.ecache[ek] = stand
+        if stand >= beta:
             return stand
         if stand > alpha:
             alpha = stand
@@ -216,21 +344,22 @@ class HumanCalc:
         for m in b.generate_legal_captures():
             victim = b.piece_type_at(m.to_square) or P
             if stand + SEE_VAL[victim] + 200 < alpha and not m.promotion:
-                continue  # delta pruning: even winning this cannot help
+                continue
             attacker = b.piece_type_at(m.from_square)
             if SEE_VAL[attacker] > SEE_VAL[victim] and self.see_fn and _see(b, m, self.see_fn) < 0:
-                continue  # losing capture by static exchange
+                continue
             caps.append((10 * SEE_VAL[victim] - SEE_VAL[attacker] // 10, m))
         seventh = chess.BB_RANK_7 if b.turn == WHITE else chess.BB_RANK_2
         pmask = b.pawns & b.occupied_co[b.turn] & seventh
         if pmask:
-            for m in b.generate_legal_moves(from_mask=pmask, to_mask=~b.occupied & chess.BB_ALL):
+            for m in b.generate_legal_moves(from_mask=pmask, to_mask=~b.occupied & BB_ALL):
                 if m.promotion == Q:
                     caps.append((8000, m))
         caps.sort(key=lambda x: -x[0])
         for _, m in caps:
+            d = move_delta(b, m)
             b.push(m)
-            s = -self.qsearch(b, -beta, -alpha, ply + 1)
+            s = -self.qsearch(b, -beta, -alpha, ply + 1, (st[0] + d[0], st[1] + d[1], st[2] + d[2]))
             b.pop()
             if s > best:
                 best = s
@@ -241,7 +370,7 @@ class HumanCalc:
         return best
 
     # --- main calculation -----------------------------------------------------------
-    def search(self, b, depth, alpha, beta, ply):
+    def search(self, b, depth, alpha, beta, ply, st, null_ok=True):
         self._tick()
         if b.halfmove_clock >= 100:
             return 0
@@ -253,7 +382,7 @@ class HumanCalc:
         if in_check and ply < self.max_ply:
             depth += 1
         if depth <= 0:
-            return self.qsearch(b, alpha, beta, ply)
+            return self.qsearch(b, alpha, beta, ply, st)
         key = b._transposition_key()
         ent = self.tt.get(key)
         tt_move = None
@@ -261,40 +390,73 @@ class HumanCalc:
             e_depth, e_flag, e_val, e_move = ent
             tt_move = e_move
             if e_depth >= depth:
+                if e_val > MATE - 500:
+                    e_val -= ply
+                elif e_val < -MATE + 500:
+                    e_val += ply
                 if e_flag == 0:
                     return e_val
                 if e_flag == 1 and e_val >= beta:
                     return e_val
                 if e_flag == -1 and e_val <= alpha:
                     return e_val
+        static = None
+        pv_node = beta - alpha > 1
+        # null move: "even if I pass, is he still in trouble?" (not in pawn endings: zugzwang)
+        if null_ok and not pv_node and depth >= 3 and not in_check and abs(beta) < MATE - 500:
+            own = b.occupied_co[b.turn]
+            if own & ~b.pawns & ~b.kings:
+                static = taper(st, b.turn)
+                if static >= beta:
+                    r = 3 if depth >= 6 else 2
+                    b.push(chess.Move.null())
+                    s = -self.search(b, depth - 1 - r, -beta, -beta + 1, ply + 1, st, False)
+                    b.pop()
+                    if s >= beta:
+                        return beta
         moves = list(b.legal_moves)
         if not moves:
             return -MATE + ply if in_check else 0
-        # futility: at the last ply, quiet moves cannot rescue a hopeless static score
         futile = False
-        if depth == 1 and not in_check and abs(alpha) < MATE - 100:
-            if evaluate(b) + 150 <= alpha:
+        if depth <= 2 and not in_check and not pv_node and abs(alpha) < MATE - 500:
+            if static is None:
+                static = taper(st, b.turn)
+            if static + (120 if depth == 1 else 300) <= alpha:
                 futile = True
         a0 = alpha
         best, best_move = -INF, None
+        k0, k1 = self.killers[ply] if ply < 128 else (None, None)
+        searched = 0
         for i, m in enumerate(self._order(b, moves, tt_move, ply)):
             quiet = not b.is_capture(m) and not m.promotion
-            if futile and quiet and i > 0 and not b.gives_check(m):
-                continue
+            d = move_delta(b, m)
+            cst = (st[0] + d[0], st[1] + d[1], st[2] + d[2])
             b.push(m)
-            if i == 0:
-                s = -self.search(b, depth - 1, -beta, -alpha, ply + 1)
+            gives = b.is_check()
+            if futile and quiet and searched > 0 and not gives:
+                b.pop()
+                continue
+            if searched == 0:
+                s = -self.search(b, depth - 1, -beta, -alpha, ply + 1, cst)
             else:
-                s = -self.search(b, depth - 1, -alpha - 1, -alpha, ply + 1)
+                r = 0
+                if depth >= 3 and quiet and not in_check and not gives and i >= 3 and m != k0 and m != k1:
+                    r = 1 if i < 8 else 2
+                    if r > depth - 2:
+                        r = depth - 2
+                s = -self.search(b, depth - 1 - r, -alpha - 1, -alpha, ply + 1, cst)
+                if r and s > alpha:
+                    s = -self.search(b, depth - 1, -alpha - 1, -alpha, ply + 1, cst)
                 if alpha < s < beta:
-                    s = -self.search(b, depth - 1, -beta, -alpha, ply + 1)
+                    s = -self.search(b, depth - 1, -beta, -alpha, ply + 1, cst)
             b.pop()
+            searched += 1
             if s > best:
                 best, best_move = s, m
                 if s > alpha:
                     alpha = s
                     if s >= beta:
-                        if quiet and ply < 64:
+                        if quiet and ply < 128:
                             kl = self.killers[ply]
                             if kl[0] != m:
                                 kl[1] = kl[0]
@@ -302,48 +464,67 @@ class HumanCalc:
                             hk = (b.turn, m.from_square, m.to_square)
                             self.history[hk] = self.history.get(hk, 0) + depth * depth
                         break
-        if best_move is None:  # all moves pruned
-            return evaluate(b) if not in_check else -MATE + ply
+        if best_move is None:
+            return taper(st, b.turn) if not in_check else -MATE + ply
         flag = 1 if best >= beta else (0 if best > a0 else -1)
-        self.tt[key] = (depth, flag, best, best_move)
+        sv = best
+        if sv > MATE - 500:
+            sv += ply
+        elif sv < -MATE + 500:
+            sv -= ply
+        self.tt[key] = (depth, flag, sv, best_move)
         return best
 
     def root(self, b, moves, order, max_depth, window):
         """Score every root move down to (best - window). Returns (scores, depth_done)."""
         scores, done = {}, 0
         order = list(order)
+        prev_best = None
+        st0 = material_pst(b)
         for d in range(1, max_depth + 1):
             cur = {}
             best = -INF
             try:
                 for i, m in enumerate(order):
                     floor = best - window if best > -INF else -INF
+                    dl = move_delta(b, m)
+                    cs = (st0[0] + dl[0], st0[1] + dl[1], st0[2] + dl[2])
                     b.push(m)
                     if b.is_checkmate():
                         s = MATE - 1
                     elif i == 0:
-                        s = -self.search(b, d - 1, -INF, INF, 1)
+                        if prev_best is not None and d >= 4 and abs(prev_best) < MATE - 500:
+                            lo, hi = prev_best - 40, prev_best + 40  # aspiration window
+                            s = -self.search(b, d - 1, -hi, -lo, 1, cs)
+                            if s <= lo or s >= hi:
+                                s = -self.search(b, d - 1, -INF, INF, 1, cs)
+                        else:
+                            s = -self.search(b, d - 1, -INF, INF, 1, cs)
                     else:
-                        s = -self.search(b, d - 1, -INF, -floor, 1)
+                        s = -self.search(b, d - 1, -INF, -floor, 1, cs)
                     b.pop()
                     cur[m] = s
                     if s > best:
                         best = s
             except Timeout:
-                # unwind the board to the root
                 while len(b.move_stack) > self._root_len:
                     b.pop()
-                # keep finished moves of this depth only if the previous best was re-searched
                 if order and order[0] in cur and done:
                     for m in cur:
                         scores[m] = cur[m]
                 break
             scores, done = cur, d
+            prev_best = best
+            self.armed = True
             order = sorted(order, key=lambda m: -scores[m])
             if abs(best) >= MATE - 100:
+                break
+            if time.perf_counter() > self.deadline:
                 break
         return scores, done
 
     def run(self, b, moves, order, max_depth, window):
         self._root_len = len(b.move_stack)
+        if len(ECACHE) > 250000:
+            ECACHE.clear()
         return self.root(b, moves, order, max_depth, window)

@@ -9,8 +9,9 @@ It plays like a person, not like a machine:
 - **His own openings** - knows all 3,865 named opening lines, but walks them in his own taste
   (sharp gambits on Fischer days, quiet systems on Carlsen days, rare sidelines on Sindarov days)
   and often leaves theory on purpose.
-- **Calculates like a player** - checks captures, checks and threats a few moves ahead until the
-  position is quiet; deeper at higher strength.
+- **Calculates like a player** - checks captures, checks and threats ahead until the position is
+  quiet (principal-variation search with null move and late-move reductions), during his own
+  human thinking time; real endgame technique (pawn races, mating a bare king, drawn endings).
 - **Personality world model** - eight terms (control, value arbitrage, psychological pressure, flow,
   system gaps, faith under pressure, first-mover initiative, quiet "dark-humble" moves) re-rank the
   sound candidates.
@@ -20,16 +21,17 @@ It plays like a person, not like a machine:
 - **Learns** - remembers every game: opening results, and moves that went wrong in an exact position.
 - **Explains every move** - `info string JB18 Nf3 | knows it: ... | psych +0.82 ...`
 
-## Strength (measured against Stockfish 16 with its UCI_Elo limit, 3 min + 2 s)
+## Strength (measured against Stockfish 16 with its UCI_Elo limit)
 
-| Setting | Strength on Stockfish's UCI_Elo scale |
-|---|---|
-| `Strength_Preset Max` | ≈ 2035 (5.5/10 vs SF 2000; 95 % CI 1820-2250) |
-| default (Target_ELO 1987) | ≈ 1670 (95 % CI 1570-1780) |
-| `Strength_Preset 1500` | ≈ 1500 (5/10 vs SF 1500) |
-| `Strength_Preset 400 ... 1000` | estimated from a self-play ladder (not measured vs humans) |
+| Setting | Time control | Strength on Stockfish's UCI_Elo scale |
+|---|---|---|
+| `Strength_Preset Max` (default) | blitz 3+0 | ≈ 1985 (95 % CI 1820-2150) |
+| `Strength_Preset Max` (default) | bullet 1+0 | ≈ 1780 (95 % CI 1560-2000) |
+| `Strength_Preset 1500` | 3+2 | ≈ 1500 (5/10 vs SF 1500) |
+| `Strength_Preset 400 ... 1000` | | estimated from a self-play ladder (not measured vs humans) |
 
-This is not a Chess.com or FIDE rating. Details: [VERIFICATION.md](VERIFICATION.md).
+This is not a Chess.com or FIDE rating. Python limits his speed, so longer games suit him best.
+Details: [VERIFICATION.md](VERIFICATION.md).
 
 ## Install
 
@@ -52,8 +54,8 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `Strength_Preset` | Custom | 400 / 600 / 800 / 1000 / 1300 / 1500 / Max (Custom = use Target_ELO) |
-| `Target_ELO` | 1987 | raw strength dial 400-2800 |
+| `Strength_Preset` | Max | 400 / 600 / 800 / 1000 / 1300 / 1500 / Max / Custom |
+| `Target_ELO` | 1987 | raw strength dial 400-2800, used only when Strength_Preset = Custom |
 | `Personality_Mode` | DarkHumble_Observer | also Thrift_Arbitrage, Skate_Flow, Faith_Resilient, GM_Hybrid |
 | `Fischer_Blend` / `Carlsen_Blend` / `Sindarov_Blend` | 33 / 34 / 33 | style mix |
 | `Session_Mood_Drift` | 100 | how much his mood changes between games |

@@ -68,7 +68,7 @@ ELO_TABLE = {
     "phi": [0.55, 0.80, 0.93, 0.98, 1.0, 1.0],       # SEE fidelity (fallback)
     "sigma_mood": [0.12, 0.11, 0.10, 0.08, 0.06, 0.05],
     "K": [8, 8, 6, 5, 5, 5],
-    "calc_depth": [1, 2, 4, 5, 6, 6],                 # human calculation depth in plies (D-31)
+    "calc_depth": [1, 2, 4, 6, 10, 14],               # max calculation depth in plies; time decides (D-31/D-37)
     "p_calc": [0.0, 0.85, 1.0, 1.0, 1.0, 1.0],        # share of moves he calculates at all (D-31)
 }
 
@@ -99,9 +99,9 @@ SCALE = {"ctrl": 1.7349, "thrift": 2.0972, "psych": 0.2103, "skate": 0.4348,
 LATENT_SCALE = {P: 0.7635, N: 0.5527, B: 0.4375, R: 0.8504, Q: 0.6045}
 # Strength ceilings (Stockfish-16 UCI_Elo scale). Fallback MEASURED (see VERIFICATION.md);
 # network ceiling is unmeasured until the user runs the gauntlet with a model.
-CEILING = {"fallback": 2035, "network": 2800}
-CEILING_STATUS = {"fallback": "MEASURED at the Max dial: 5.5/10 vs Stockfish 16 UCI_Elo 2000, "
-                              "95% CI 1820-2250 (dial 1987: 1673, CI 1567-1778; pure zero-tree: 730)",
+CEILING = {"fallback": 1985, "network": 2800}
+CEILING_STATUS = {"fallback": "MEASURED at Max, 3+0: 7/20 vs Stockfish 16 UCI_Elo 2000/2200, CI 1820-2150; "
+                              "1+0: ~1780 (CI 1560-2000)",
                   "network": "UNMEASURED - run audit_and_evolve.py with your model"}
 
 # Strength_Preset -> internal Target_ELO dial, so the preset is close to the real strength (D-36).
@@ -1439,9 +1439,10 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Strength_Preset": "Custom",
+                     "Opening_Knowledge": True, "Learning": True, "Strength_Preset": "Max",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
+        self.calc_tt, self.calc_hist = {}, {}
         self.book = Book()
         self.memory = Memory()
         self.net = None
@@ -1522,8 +1523,12 @@ class JB18Core:
     def mode(self):
         return "network" if self.net is not None else "fallback"
 
+    def dial(self):
+        """Strength dial in use: the preset's calibrated dial, or Target_ELO when the preset is Custom."""
+        return PRESET_DIAL.get(str(self.opts["Strength_Preset"]).strip().lower(), int(self.opts["Target_ELO"]))
+
     def effective_elo(self):
-        req = int(self.opts["Target_ELO"])
+        req = int(self.dial())
         ceil = CEILING[self.mode()]
         return min(req, ceil), req > ceil, ceil
 
@@ -1546,7 +1551,7 @@ class JB18Core:
             self._mood_draw = (ad, eps)
         ad, eps = self._mood_draw
         alpha = (1 - drift) * a_gm + drift * ad
-        sig = elo_param("sigma_mood", self.opts["Target_ELO"]) * drift
+        sig = elo_param("sigma_mood", self.dial()) * drift
         e = np.clip(np.array(eps[:7]) * sig, -0.2, 0.2)
         basis = alpha[0] * np.array(BASES["Fischer"]) + alpha[1] * np.array(BASES["Carlsen"]) \
             + alpha[2] * np.array(BASES["Sindarov"])
@@ -1569,6 +1574,7 @@ class JB18Core:
         self.game_index += 1
         self.eta = C["mu_focus"] + C["ou_reset"] * (self.eta - C["mu_focus"])
         self.max_clock = 0.0
+        self.calc_tt, self.calc_hist = {}, {}  # his memory of this game's calculations
         self.draw_mood(redraw=True)
 
     def advance_focus(self):
@@ -1633,7 +1639,7 @@ class JB18Core:
         """Choose a move for board.turn. clock = dict(mode, my_time, my_inc, movestogo, movetime) in s."""
         t0 = time.perf_counter()
         self.ensure_models()
-        elo = int(forced_elo or self.opts["Target_ELO"])  # parameters follow the dial (deviation D-11)
+        elo = int(forced_elo or self.dial())  # parameters follow the dial (deviation D-11)
         work = board.copy()
         me = work.turn
         moves = list(work.legal_moves)
@@ -1681,13 +1687,34 @@ class JB18Core:
         theory = self.book.moves(work) if (self.opts["Opening_Knowledge"] and work.ply() < 40) else {}
         # ---- Human Calculation (D-31): forcing lines, like a player blunder-checking ----
         calc_nodes, calc_depth = 0, 0
+        planned_used = False
         scramble = clock.get("mode") == "clock" and clock["my_time"] < max(1.0, 0.02 * self.max_clock) \
             and clock.get("my_inc", 0.0) < 0.5
         calc_now = self.rng.random() < elo_param("p_calc", elo)
-        if net is None and self.opts["Human_Calculation"] and n > 1 and not scramble and calc_now:
-            window = max(elo_param("delta_blink", elo), elo_param("delta_base", elo)) + 30
+        if net is None and self.opts["Human_Calculation"] and n > 1 and calc_now:
+            # exact scores are needed only near the top: his tolerance window (+ blink edge when he blinks often)
+            window = 2.0 * elo_param("delta_base", elo) + 10
+            if elo_param("delta_base", elo) > 100:
+                window = max(window, elo_param("delta_blink", elo) + 30)
             order = sorted(moves, key=lambda m: -value[m])
-            hc = HumanCalc(t0 + self._calc_time(clock), self.stop_ev, see_move)
+            budget_t = self._calc_time(clock)
+            if scramble:
+                budget_t = min(0.08, 0.03 * clock["my_time"])
+            elif clock.get("mode") == "clock" and self.opts["Human_Clock_Enabled"]:
+                # he calculates during his own human thinking time instead of waiting it out (D-37)
+                q_pre = self._q_human(work, moves, root_policy, None)
+                h_pre = norm_entropy(list(q_pre.values()))
+                dn_pre = d_novel(work)
+                f_pre = self._forcing(work, moves, n, h_pre)
+                planned = self._clock(work, h_pre, dn_pre, f_pre, book_depth(work, dn_pre), clock, 0.0)
+                if f_pre >= 0.95:  # obvious recapture / only move: snap it back like a human
+                    budget_t = max(min(0.05, 0.02 * clock["my_time"]), planned - 0.03)
+                else:  # never less than his steady pace; hard positions get his longer human pauses
+                    budget_t = max(budget_t, planned - 0.03)
+                planned_used = True
+            if len(self.calc_tt) > 400000:
+                self.calc_tt.clear()
+            hc = HumanCalc(t0 + budget_t, self.stop_ev, see_move, tt=self.calc_tt, history=self.calc_hist)
             max_d = int(round(elo_param("calc_depth", elo)))
             if theory:
                 max_d = min(max_d, 3)  # known ground: a quick sanity check is enough
@@ -1724,7 +1751,7 @@ class JB18Core:
             dec.move, dec.evals, dec.score_cp = mv, evals, int(max(-MATE, min(MATE, value[mv])))
             dec.compute = time.perf_counter() - t0
             dec.think = dec.compute
-            dec.rationale = "JB18 %s | time scramble, gate move | focus %+.1f | blink no" % (work.san(mv), eta)
+            dec.rationale = "JB18 %s | time scramble, quick look | focus %+.1f | blink no" % (work.san(mv), eta)
             dec.info.update({"forced": True, "scramble": True, "H_board": 0.0, "F_forcing": 1.0, "contrib": {},
                              "terms": {}, "raw": {}, "quiet": is_quiet(work, mv), "drop": 0.0, "budget": budget,
                              "true_value": value[mv], "top_term": None, "all_hat": [], "pi": [1.0], "H_pi": 0.0,
@@ -1893,7 +1920,8 @@ class JB18Core:
         dec.evals = evals
         dec.score_cp = int(max(-MATE, min(MATE, value[mv])))
         dec.compute = time.perf_counter() - t0
-        dec.think = self._clock(work, H_pi, dn_root, F_forcing, bd, clock, dec.compute)
+        dec.think = dec.compute if planned_used else self._clock(work, H_pi, dn_root, F_forcing, bd, clock,
+                                                                 dec.compute)
         dec.info.update({"H_board": H_board, "H_pi": H_pi, "F_forcing": F_forcing, "D_novel": dn_root,
                          "book": bd, "terms": ch["hat"], "raw": ch["raw"], "contrib": ch["contrib"],
                          "quiet": ch["quiet"], "drop": v_best - value[mv], "true_value": value[mv],
@@ -2023,7 +2051,7 @@ class JB18Core:
 
     def probe(self, board, move, elo=None):
         """Score one (S, m) pair through Stage 2 (fallback mode). Used by trait tests and calibration."""
-        elo = int(elo or self.opts["Target_ELO"])
+        elo = int(elo or self.dial())
         work = board.copy()
         me = work.turn
         v_root = fallback_value(work)
@@ -2226,8 +2254,8 @@ class UCIEngine:
             self.send("info string fallback gate is pure Python and far weaker than network mode")
         eff, clamped, ceil = self.core.effective_elo()
         if clamped:
-            self.send("info string Target_ELO %d exceeds the %s ceiling %d (%s); real strength is capped near %d,"
-                      " parameters stay at the requested dial" % (self.core.opts["Target_ELO"], mode, ceil,
+            self.send("info string strength dial %d exceeds the %s ceiling %d (%s); real strength is capped near %d,"
+                      " parameters stay at the requested dial" % (self.core.dial(), mode, ceil,
                                                                   CEILING_STATUS[mode], ceil))
 
     def uci(self):
@@ -2244,7 +2272,7 @@ class UCIEngine:
         self.send("option name Human_Calculation type check default true")
         self.send("option name Opening_Knowledge type check default true")
         self.send("option name Learning type check default true")
-        self.send("option name Strength_Preset type combo default Custom var Custom var 400 var 600 var 800"
+        self.send("option name Strength_Preset type combo default Max var Custom var 400 var 600 var 800"
                   " var 1000 var 1300 var 1500 var Max")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):
             self.send("option name %s type spin default %d min 0 max 100" % (nm, d))

@@ -78,6 +78,7 @@ class GreedyPlayer:
 class JBPlayer:
     def __init__(self, elo, seed, mode="DarkHumble_Observer", theta=None, blink=True, drift=100, label=None):
         self.core = J.JB18Core(seed=seed)
+        self.core.set_option("Strength_Preset", "Custom")
         self.core.set_option("Target_ELO", elo)
         self.core.set_option("Personality_Mode", mode)
         self.core.set_option("Human_Blink_Enabled", "true" if blink else "false")

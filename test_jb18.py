@@ -26,6 +26,7 @@ RESULTS = []
 def mk(seed=0, calc=False):
     """Core for the zero-tree pipeline tests (calculation off unless asked)."""
     c = J.JB18Core(seed=seed)
+    c.set_option("Strength_Preset", "Custom")  # zero-tree tests use the Target_ELO dial (1987)
     c.set_option("Human_Calculation", "true" if calc else "false")
     return c
 
@@ -260,7 +261,8 @@ def test_determinism():
     games = []
     for _ in range(2):
         eng = uci_engine()
-        eng.configure({"Seed": 42, "Human_Clock_Enabled": False, "Learning": False})
+        # depth-bound dial: at Max the calculation stops on the clock, so games are not repeatable
+        eng.configure({"Seed": 42, "Human_Clock_Enabled": False, "Learning": False, "Strength_Preset": "Custom"})
         b = chess.Board()
         while not b.is_game_over(claim_draw=True) and b.ply() < 120:
             b.push(eng.play(b, chess.engine.Limit(depth=1), game=1).move)
@@ -304,7 +306,8 @@ def test_clock(quick=False):
     p.stdin.flush()
     while "readyok" not in p.stdout.readline():
         pass
-    p.stdin.write("position startpos moves e2e4 e7e5 g1f3 b8c6 f1b5 a7a6\ngo wtime 900000 btime 900000\n")
+    p.stdin.write("position fen r2q1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10\n"
+                  "go wtime 900000 btime 900000\n")
     p.stdin.flush()
     time.sleep(0.4)
     p.stdin.write("isready\n")
@@ -330,7 +333,7 @@ def test_clock(quick=False):
     p.wait(timeout=5)
     ok = not viol and lat < 0.5 and got_ready is not None
     report("9 Clock safety", ok, "1+0 game %d plies, final clocks %.1fs/%.1fs, worst elapsed/cap %.2f, violations %s; "
-           "isready during pacing answered in %s s; stop->bestmove %.3f s (%s)" % (
+           "isready while thinking answered in %s s; stop->bestmove %.3f s (%s)" % (
                b.ply(), clocks[0], clocks[1], worst_ratio, viol or "none",
                "%.3f" % got_ready if got_ready is not None else "n/a", lat, line.strip()))
 

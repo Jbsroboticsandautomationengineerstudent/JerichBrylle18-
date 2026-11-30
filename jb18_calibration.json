@@ -20,9 +20,9 @@
   "seed": 7,
   "generated": "2026-11-30 14:48:10",
   "ceiling": {
-    "fallback": 2035
+    "fallback": 1985
   },
   "ceiling_status": {
-    "fallback": "MEASURED at the Max dial: 5.5/10 vs Stockfish 16 UCI_Elo 2000, 95% CI 1820-2250 (dial 1987: 1673, CI 1567-1778; pure zero-tree: 730)"
+    "fallback": "MEASURED at Max, 3+0: 7/20 vs Stockfish 16 UCI_Elo 2000/2200, CI 1820-2150; 1+0: ~1780 (CI 1560-2000)"
   }
 }

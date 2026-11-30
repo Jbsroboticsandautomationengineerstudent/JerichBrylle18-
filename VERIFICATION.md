@@ -40,6 +40,25 @@ hack: dark-square holes f6/h6 around a king without its dark bishop, vs the star
 An earlier run of test 9 **failed** (the brief's cap alone flagged at move 62 of a 1+0 game);
 fixed by D-29 (sudden-death reserve + time-scramble path) and re-run above.
 
+## Update 3: bullet/blitz strength (D-37)
+
+Stockfish 16 with UCI_LimitStrength at 100 ms/move, JB-18 on its own clock, 2 random opening plies,
+no increment, 2 CPU cores shared by two matches:
+
+| Time control | vs SF 2000 | vs SF 2200 | Strength (SF16 UCI_Elo scale) |
+|---|---|---|---|
+| Blitz 3+0 | 5/10 | 2/10 | **≈ 1985, CI 1820–2150** |
+| Bullet 1+0 | 2/10 | 1/10 | **≈ 1780, CI 1560–2000** |
+
+New vs previous Max version, in-process, 1+0: **8/14** (two earlier attempts lost 1/7 and 6/13:
+one used untuned evaluation terms, one used too little clock - both fixed). On an 80-position set
+judged by Stockfish (depth 15, 0.7 s per move) the new calculation with PeSTO evaluation lost
+45 cp/move vs 61 for the old one. Python speed is the limit: ~40k positions/s, depth 4-6 in
+the middlegame at blitz speed, so bullet is his weakest format. No losses on time in any game.
+Tests after update 3: 13/13 pass (12/13 in the full run in 816 s + test 8 re-run: at Max the
+calculation stops on the clock, so seeded games repeat only on the depth-bound Custom dial, which
+test 8 now uses). Test 9 at Max: 200-ply 1+0 game, no flag, worst move 0.26 of the cap.
+
 ## Update 2: openings, learning, bait, presets (D-32..D-36)
 
 Same setup (3 min + 2 s virtual clock, Stockfish 16 at 100 ms/move, 2 random opening plies, which
