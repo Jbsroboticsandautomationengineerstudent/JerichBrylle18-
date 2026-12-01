@@ -301,3 +301,9 @@ sleeps, interruptibly. No delay for `go infinite/depth/nodes` or with Human_Cloc
   Option Master_Instinct (default true), every tier. Quick A/B 30s+0.3s: ON 5.5/8 vs OFF (small sample).
 - jb18_masterbook.json now covers whole games (positions seen >= 3 times): 20,442 positions; beyond the
   opening only ~1,100 positions repeat, so whole-game knowledge comes from the instinct, not from copying.
+
+### D-50 Speed: master ground plays fast, and a Move_Speed dial
+- A position in the master book within his tier's depth counts as known ground: book depth 1.0 for the clock,
+  a 0.12 s / 3-ply sanity check. (Measured: openings were already ~0.3-0.5 s per move, so the gain is small.)
+- Move_Speed (25-400, default 100) divides his thinking time (calculation budget and human clock; the hand
+  motion time stays). 3+0 middlegame: ~5.2 s per move at 100, ~2.6 s at 200. Faster = less calculation = weaker.

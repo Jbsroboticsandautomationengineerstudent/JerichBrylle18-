@@ -1454,7 +1454,7 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Human_Brain": True, "Master_Instinct": True, "Strength_Preset": "Master",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Human_Brain": True, "Master_Instinct": True, "Move_Speed": 100, "Strength_Preset": "Master",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
@@ -1619,6 +1619,13 @@ class JB18Core:
         self.eta = max(-1.0, min(1.0, self.eta))
 
     # --- Stage 1 helpers --------------------------------------------------
+    def _speed(self):
+        """Move_Speed option (D-50): 100 = his natural human pace, 200 = twice as fast, 50 = twice as slow."""
+        try:
+            return max(0.25, min(4.0, float(self.opts.get("Move_Speed", 100)) / 100.0))
+        except (TypeError, ValueError):
+            return 1.0
+
     def _calc_time(self, clock):
         """Seconds the calculation may use for this move (the human clock may then add more)."""
         mode = clock.get("mode", "none")
@@ -1629,7 +1636,7 @@ class JB18Core:
             inc = clock.get("my_inc", 0.0)
             mtg = clock.get("movestogo")
             per = T / max(2, mtg) if mtg else T / 35.0
-            return max(0.02, min(per + 0.6 * inc, 0.1 * T))
+            return max(0.02, min((per + 0.6 * inc) / self._speed(), 0.1 * T))
         if mode == "infinite":
             return 120.0
         return 5.0
@@ -1718,6 +1725,9 @@ class JB18Core:
         evals += 1 + n
         value = dict(zip(moves, vals))
         theory = self.book.moves(work) if (self.opts["Opening_Knowledge"] and work.ply() < 40) else {}
+        # known master ground (D-50): a position the masters played, inside his tier's depth -> he knows it, plays fast
+        in_master = bool(self.opts["Opening_Knowledge"] and self.master_book and work.ply() < master_plies(elo)
+                         and self.master_book.get(work.epd()))
         # ---- Human Calculation (D-31): forcing lines, like a player blunder-checking ----
         calc_nodes, calc_depth = 0, 0
         planned_used = False
@@ -1739,7 +1749,8 @@ class JB18Core:
                 h_pre = norm_entropy(list(q_pre.values()))
                 dn_pre = d_novel(work)
                 f_pre = self._forcing(work, moves, n, h_pre)
-                planned = self._clock(work, h_pre, dn_pre, f_pre, book_depth(work, dn_pre), clock, 0.0)
+                planned = self._clock(work, h_pre, dn_pre, f_pre, 1.0 if in_master else book_depth(work, dn_pre),
+                                      clock, 0.0)
                 if f_pre >= 0.95:  # obvious recapture / only move: snap it back like a human
                     budget_t = max(min(0.05, 0.02 * clock["my_time"]), planned - 0.03)
                 else:  # never less than his steady pace; hard positions get his longer human pauses
@@ -1750,8 +1761,10 @@ class JB18Core:
             hc = make_calc(t0 + budget_t, self.stop_ev, see_move, tt=self.calc_tt, history=self.calc_hist,
                            use_core=self.opts["Fast_Core"])
             max_d = int(round(elo_param("calc_depth", elo)))
-            if theory:
+            if theory or in_master:
                 max_d = min(max_d, 3)  # known ground: a quick sanity check is enough
+            if in_master:
+                budget_t = min(budget_t, 0.12)
             sc, calc_depth = hc.run(work, moves, order, max_d, window)
             calc_nodes = hc.nodes
             if calc_depth and len(sc) == n:
@@ -2253,7 +2266,7 @@ class JB18Core:
             return compute
         if mode == "movetime":
             mt = clock["movetime"]
-            t = 0.6 * mt * expo * xi + tau_motor
+            t = 0.6 * mt * expo * xi / self._speed() + tau_motor
             if ff >= 0.95 or bd >= 0.85:
                 t = tau_motor
             return max(compute, min(t, 0.95 * mt))
@@ -2264,7 +2277,7 @@ class JB18Core:
         moves_left = mtg if mtg else max(25.0, 60.0 - 0.5 * k)
         nominal = (self.max_clock or T_rem) / 40.0 + 0.8 * inc
         psi = (T_rem / moves_left + 0.8 * inc) / max(nominal, 1e-6)
-        t = nominal * expo * psi * xi + tau_motor
+        t = (nominal * expo * psi * xi) / self._speed() + tau_motor
         if ff >= 0.95 or bd >= 0.85:
             t = tau_motor + 0.1 * t
         margin = max(0.1, 0.05 * T_rem)
@@ -2438,6 +2451,7 @@ class UCIEngine:
         self.send("option name Fast_Core type check default true")
         self.send("option name Human_Brain type check default true")
         self.send("option name Master_Instinct type check default true")
+        self.send("option name Move_Speed type spin default 100 min 25 max 400")
         self.send("option name Strength_Preset type combo default Master " +
                   " ".join("var " + t[0] for t in TIERS) + " var Custom")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):

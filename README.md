@@ -84,6 +84,7 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 | `Jerich_Gambit` | true | play his signature opening system |
 | `Human_Brain` | true | feelings, plans, opponent reading, inspiration |
 | `Master_Instinct` | true | the masters' move taste, learned from 186,050 master moves |
+| `Move_Speed` | 100 | thinking speed: 200 = twice as fast (weaker), 50 = twice as slow |
 | `Human_Calculation` | true | off = pure one-move "zero-tree" engine (~730) |
 | `Learning` | true | write `jb18_memory.json` after each game |
 | `Human_Blink_Enabled` | true | occasional human oversights |
