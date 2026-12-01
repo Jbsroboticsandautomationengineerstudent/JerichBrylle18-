@@ -570,6 +570,54 @@ def test_fast_core():
            "1 s middlegame: depth %s, %.1fM positions/s" % (os.path.basename(path), n, bad_perft, bad_eval, kiwi, r[1], nps / 1e6))
 
 
+def test_brain():
+    """D-46: feelings react and fade with faith, a plan is held, the opponent is read, tiers differ."""
+    import jb18_brain as BR
+    br = BR.Brain(random.Random(1))
+    b = chess.Board("r1bq1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10")
+    br.feel(b, chess.WHITE, 30)
+    br.feel(b, chess.WHITE, -320)   # he just realised he blundered
+    f1 = br.frustration
+    for _ in range(4):
+        br.feel(b, chess.WHITE, -320)
+    f5 = br.frustration
+    plans = []
+    c = mk(seed=4, calc=True)
+    c.set_option("Strength_Preset", "Master")
+    c.set_option("Learning", "false")
+    g = chess.Board()
+    for _ in range(40):
+        if g.is_game_over():
+            break
+        d = c.think(g, {"mode": "movetime", "movetime": 0.15})
+        if g.turn == chess.WHITE and d.info.get("brain"):
+            plans.append(d.info["brain"]["plan"])
+        g.push(d.move)
+    held = max((sum(1 for i in range(len(plans) - 1) if plans[i] == plans[i + 1] and plans[i]), 0))
+    br2 = BR.Brain(random.Random(2))
+    sharp = chess.Board()
+    for san in "e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 Qg5 Nxf7 Qxg2".split():
+        sharp.push_san(san)
+        if sharp.turn == chess.WHITE:
+            br2.observe(sharp, chess.WHITE, {"opp_time": 50.0, "my_time": 50.0})
+    br4 = BR.Brain(random.Random(2))
+    quiet = chess.Board()
+    for san in "d4 d6 c4 Nf6 Nc3 g6 e4 Bg7 Nf3 O-O".split():
+        quiet.push_san(san)
+        if quiet.turn == chess.WHITE:
+            br4.observe(quiet, chess.WHITE, {"opp_time": 50.0, "my_time": 50.0})
+    w = [1.0, 2.0, 3.0, 1.5, 0.5, 1.0, 2.0]
+    br3 = BR.Brain(random.Random(3))
+    br3.inspiration = "Morphy" if "Morphy" in br3.tilts else None
+    w2 = br3.inspire_weights(w, BR.TERMS)
+    ok = (f1 > 0.6 and f5 < 0.2 * f1 and held >= 8 and br2.opp["aggression"] > br4.opp["aggression"] + 0.1
+          and br.amplitude(2800) < 0.4 < br.amplitude(800) and abs(sum(w2) - sum(w)) < 1e-9
+          and len(br.tilts) == 7)
+    report("16 Human brain (D-46)", ok, "frustration after a 350 cp shock %.2f, after 4 calm moves %.2f (faith); plan kept "
+           "%d move pairs; opponent aggression read sharp %.2f vs quiet %.2f; feeling amplitude Master %.2f vs Class E %.2f; %d master "
+           "inspirations" % (f1, f5, held, br2.opp["aggression"], br4.opp["aggression"], br.amplitude(2800), br.amplitude(800), len(br.tilts)))
+
+
 def main():
     quick = "--quick" in sys.argv
     t0 = time.time()
@@ -586,6 +634,7 @@ def main():
     test_openings_learning()
     test_signature()
     test_fast_core()
+    test_brain()
     print("-" * 70)
     print("%d/%d passed in %.0fs" % (sum(1 for r in RESULTS if r[1]), len(RESULTS), time.time() - t0))
 

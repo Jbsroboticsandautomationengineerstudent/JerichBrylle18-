@@ -34,6 +34,7 @@ import chess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jb18_calc import make_calc, core_newgame, core_path  # noqa: E402  (calculation, D-31/D-41)
 from jb18_book import Book, Memory, style_scores, build_signature, key_of  # noqa: E402  (D-32/D-33/D-38)
+from jb18_brain import Brain  # noqa: E402  (human brain, D-46)
 
 try:  # optional, guarded
     import onnxruntime as _ort  # type: ignore
@@ -99,9 +100,9 @@ SCALE = {"ctrl": 1.7349, "thrift": 2.0972, "psych": 0.2103, "skate": 0.4348,
 LATENT_SCALE = {P: 0.7635, N: 0.5527, B: 0.4375, R: 0.8504, Q: 0.6045}
 # Strength ceilings (Stockfish-16 UCI_Elo scale). Fallback MEASURED (see VERIFICATION.md);
 # network ceiling is unmeasured until the user runs the gauntlet with a model.
-CEILING = {"fallback": 2385, "network": 2800}
-CEILING_STATUS = {"fallback": "MEASURED at Master with the fast core and tuned judgment, 3+0: 4.5/10 vs Stockfish 16 "
-                              "UCI_Elo 2400, 2.5/10 vs 2600, CI 2220-2550; 1+0: ~2185 (CI 2020-2350)",
+CEILING = {"fallback": 2395, "network": 2800}
+CEILING_STATUS = {"fallback": "MEASURED at Master (fast core, tuned judgment, human brain), 3+0: 9.5/20 vs Stockfish 16 "
+                              "UCI_Elo 2400, 5/20 vs 2600, CI 2280-2510; 1+0: ~2220 (CI 2085-2355)",
                   "network": "UNMEASURED - run audit_and_evolve.py with your model"}
 
 # Strength_Preset -> internal Target_ELO dial, so the preset is close to the real strength (D-36).
@@ -110,9 +111,9 @@ CEILING_STATUS = {"fallback": "MEASURED at Master with the fast core and tuned j
 PRESET_DIAL = {"400": 1000, "600": 1100, "800": 1200, "1000": 1385, "1300": 1650, "1500": 1830, "max": 2800}
 # Tier classes (D-43): the name a player would recognise -> his internal dial (calibrated in VERIFICATION.md).
 TIERS = [  # (UCI value, internal dial, rating band on the Chess.com-style scale, what the tier means)
-    ("Novice", 850, "below 1000", "learning how the pieces move; one-move blunders are common"),
+    ("Novice", 700, "below 1000", "learning how the pieces move; one-move blunders are common"),
     ("Class_E", 1050, "1000-1199", "basic tactical awareness and simple endgames"),
-    ("Class_D", 1200, "1200-1399", "fewer big blunders, still misses two-move tactics"),
+    ("Class_D", 1150, "1200-1399", "fewer big blunders, still misses two-move tactics"),
     ("Class_C", 1380, "1400-1599", "solid fundamentals and basic positional understanding"),
     ("Class_B", 1500, "1600-1799", "clear opening and middlegame plans"),
     ("Class_A", 1650, "1800-1999", "sharper calculation and endgame skill"),
@@ -1452,7 +1453,7 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Strength_Preset": "Master",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Human_Brain": True, "Strength_Preset": "Master",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
@@ -1473,6 +1474,7 @@ class JB18Core:
             self.theta["version"] = int(wj.get("version", 0))
         self.game_index = 0
         self.eta = C["mu_focus"]
+        self.brain = Brain(random.Random(seed * 7919 + 17))
         self.reseed()
         self.new_game()
 
@@ -1578,6 +1580,8 @@ class JB18Core:
         lam = (C["lambda"] + C["lambda_carlsen"] * alpha[1]) * lam_boost * self.theta["lambda"]
         lam *= 1 + max(-0.2, min(0.2, eps[7] * sig))
         self.alpha = alpha
+        if hasattr(self, "brain") and self.opts.get("Human_Brain", True):
+            w = np.array(self.brain.inspire_weights(list(w), TERMS[:7]))  # today's master inspiration (D-46)
         self.w = w
         self.lam = float(lam)
 
@@ -1591,6 +1595,8 @@ class JB18Core:
         self.calc_tt, self.calc_hist = {}, {}  # his memory of this game's calculations
         if self.opts.get("Fast_Core", True):
             core_newgame()
+        self.brain.rng = random.Random(self.rng.random())
+        self.brain.new_game()
         self.draw_mood(redraw=True)
         # a favourite, not a habit: most games he brings the Jerich Gambit, some days he does not (D-38)
         self.jerich_today = self.rng.random() < 0.75
@@ -1854,6 +1860,11 @@ class JB18Core:
                                  "top_term": None, "all_hat": [], "pi": [1.0], "H_pi": 0.0, "book": 1.0,
                                  "D_novel": 0.0, "dE": dE, "eta": eta})
                 return dec
+        # ---- his brain: read the opponent, feel the position, hold a plan (D-46) ----
+        brain_on = self.opts["Human_Brain"]
+        if brain_on:
+            self.brain.observe(work, me, clock)
+            self.brain.feel(work, me, v_best)
         # ---- tolerance window ---------------------------------------------------
         faith = (1 - math.exp(-C["rho"] * abs(dE))) if dE < -C["eps"] else 0.0
         delta_eff = elo_param("delta_base", elo) * (1 + C["gamma_fat"] * max(0.0, -eta)
@@ -1873,13 +1884,16 @@ class JB18Core:
         perceived = {}
         if self.opts["Human_Blink_Enabled"] and F_forcing < 0.9:
             pb = sigmoid(b0_of(elo) + C["b1"] * H_board + C["b2"] * max(0.0, -eta) + C["b3"] * U)
+            if brain_on:  # frustration, fear and fatigue make slips likelier
+                pb = min(0.5, pb * self.brain.blink_mult(elo, work.ply()))
             dec.info["p_blink"] = pb
             if self.rng.random() < pb:
                 d_blink = elo_param("delta_blink", elo)
                 pool = [m for m in moves if m not in safe and delta_eff < v_best - value[m] <= d_blink
                         and q_root.get(m, 0) >= C["blink_q_floor"] and value[m] > -MATE / 2]
                 pool = [m for m in pool if not self._allows_mate_in_one(work, m)]
-                pool.sort(key=lambda m: -q_root[m])
+                # tunnel vision: the slip happens while his eyes are on his plan / the last moves
+                pool.sort(key=lambda m: -q_root[m] * (1.5 if brain_on and self.brain.in_focus(m) else 1.0))
                 adm = pool[:1 if self.rng.random() < 0.7 else 2]
                 for m in adm:
                     if len(safe) >= K_:
@@ -1950,8 +1964,21 @@ class JB18Core:
             if extra >= 250 or (extra >= 100 and work.ply() < 24):  # piece offer, or an opening gambit pawn
                 e["bait"], e["glance"] = wb * math.tanh(extra / 300.0), extra
                 e["J"] += e["bait"]
+        if brain_on:  # plan, risk appetite and ego lean his choice among the playable moves
+            A = self.brain.amplitude(elo)
+            risk = self.brain.risk(elo)
+            for e in cand:
+                m = e["m"]
+                pb_ = self.brain.plan_bonus(work, m, me, value[m], v_best)
+                h = e["hat"]
+                lean = 0.10 * (0.5 + 0.5 * A) * pb_ + 0.06 * risk * (h["hack"] + h["psych"] + h["pioneer"]) / 3.0
+                lean += 0.25 * self.brain.draw_feeling(work, m, v_best)
+                e["brain"] = lean
+                e["J"] += lean
         scored = cand
         tau = tau_of(elo, H_board)
+        if brain_on:
+            tau *= self.brain.tau_mult(elo)
         js = [e["J"] for e in scored]
         mx = max(js)
         ex = [math.exp((j - mx) / tau) for j in js]
@@ -1986,6 +2013,12 @@ class JB18Core:
         dec.info["glance"] = ch.get("glance", 0.0)
         if theory and mv.uci() not in theory:
             dec.info["left_theory"] = self.book.name_of(work) or "known ground"
+        if brain_on:
+            dec.info["brain"] = {"feel": self.brain.describe(), "plan": self.brain.plan[0] if self.brain.plan else None,
+                                 "frustration": round(self.brain.frustration, 2), "fear": round(self.brain.fear, 2),
+                                 "excitement": round(self.brain.excitement, 2), "confidence": round(self.brain.confidence, 2),
+                                 "inspiration": self.brain.inspiration, "lean": round(ch.get("brain", 0.0), 3),
+                                 "opponent": {k: round(v, 2) for k, v in self.brain.opp.items() if k != "moves"}}
         dec.rationale = self._rationale(work, ch, eta, dec.info) if want_rationale else ""
         return dec
 
@@ -2228,6 +2261,8 @@ class JB18Core:
             parts.insert(1, "opponent sidesteps the %s" % info["sidestep"].split(":")[0])
         if info.get("lessons"):
             parts.append("lesson recalled")
+        if info.get("brain") and info["brain"].get("feel"):
+            parts.append(info["brain"]["feel"])
         if info.get("calc_depth"):
             parts.append("calc %d ply" % info["calc_depth"])
         if info.get("blink"):
@@ -2332,6 +2367,7 @@ class UCIEngine:
         self.send("option name Learning type check default true")
         self.send("option name Jerich_Gambit type check default true")
         self.send("option name Fast_Core type check default true")
+        self.send("option name Human_Brain type check default true")
         self.send("option name Strength_Preset type combo default Master " +
                   " ".join("var " + t[0] for t in TIERS) + " var Custom")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):
@@ -2397,6 +2433,10 @@ class UCIEngine:
             clock = {"mode": "clock", "my_time": lim["wtime" if me == WHITE else "btime"] / 1000.0,
                      "my_inc": lim.get("winc" if me == WHITE else "binc", 0) / 1000.0,
                      "movestogo": lim.get("movestogo")}
+            ot = lim.get("btime" if me == WHITE else "wtime")
+            if ot is not None:  # the opponent's clock: part of reading him (D-46)
+                clock["opp_time"] = ot / 1000.0
+                clock["opp_inc"] = lim.get("binc" if me == WHITE else "winc", 0) / 1000.0
         elif "depth" in lim or "nodes" in lim or "mate" in lim:
             clock["mode"] = "depth"
         self.stop_ev.clear()

@@ -40,6 +40,22 @@ hack: dark-square holes f6/h6 around a king without its dark bishop, vs the star
 An earlier run of test 9 **failed** (the brief's cap alone flagged at move 62 of a 1+0 game);
 fixed by D-29 (sudden-death reserve + time-scramble path) and re-run above.
 
+## Update 7: master study and the human brain (D-46, D-47)
+
+Master study: 21,556 master games from the user's ZIPs (Alekhine, Carlsen, Caruana, Fischer,
+Kasparov, Morphy, Tal). Two new judgments fitted on master positions were tested core-vs-core
+against the shipped one: 73/140 and 69.5/140 - no significant gain, so the judgment is unchanged.
+The masters' measured fingerprints feed his inspiration moods.
+
+Master (brain on) vs Stockfish 16, no random openings: blitz 3+0 5/10 vs SF 2400, 2.5/10 vs SF 2600;
+bullet 1+0 3.5/10 vs SF 2400. With update 6: **blitz ≈ 2395 (CI 2280–2510), bullet ≈ 2220
+(CI 2085–2355)** on Stockfish's UCI_Elo scale. The brain did not cost strength.
+
+Tiers re-checked with the brain on (6-8 games each, average loss per move vs real players):
+Novice 145 / 154, Class E 113 / 100, Class D 99 / 84 (dial then raised to 1150), Class C 58 / 57,
+Class B 43 / 43, Class A 37 / 44, Expert 40 / 30 (noisy: 175 moves).
+Tests: 16/16 in 206 s.
+
 ## Update 6: tuned judgment, tiers, bullet (D-42..D-45)
 
 **Master vs Stockfish 16** (100 ms/move, no random opening moves, 2 matches on 2 shared cores):

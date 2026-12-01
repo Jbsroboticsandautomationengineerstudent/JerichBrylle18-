@@ -19,6 +19,10 @@ It plays like a person, not like a machine:
   offers the b-pawn or the centre as White, the Smith-Morra pawn against the Sicilian, the
   Two Knights knight leap and the queenside (Benko) pawn as Black. 143 prepared positions, each
   checked for soundness; he plays it on most days, not every game.
+- **A human brain** - feelings (confidence, frustration that his faith lets go of, fear, excitement),
+  one plan held over several moves, a read of his opponent's style and clock, tunnel-vision slips,
+  fatigue in long games, an ego that plays for the win, and a different master's inspiration each
+  game (Morphy, Tal, Alekhine, Kasparov, Fischer, Carlsen, Caruana) measured from 21,556 of their games.
 - **Signature traps** - rarely leaves a piece hanging on purpose, only when he has calculated it is poisoned.
 - **Human rhythm** - moods change from game to game, focus drifts, he sometimes overlooks things,
   and he thinks longer in hard positions and plays fast in obvious ones.
@@ -29,8 +33,8 @@ It plays like a person, not like a machine:
 
 | Tier | Time control | Strength on Stockfish's UCI_Elo scale |
 |---|---|---|
-| Master (default) | blitz 3+0 | ≈ 2385 (95 % CI 2220-2550) |
-| Master (default) | bullet 1+0 | ≈ 2185 (95 % CI 2020-2350) |
+| Master (default) | blitz 3+0 | ≈ 2395 (95 % CI 2280-2510) |
+| Master (default) | bullet 1+0 | ≈ 2220 (95 % CI 2085-2355) |
 
 Tiers Novice, Class E, D, C, B, A and Expert are calibrated so his average error per move matches
 real rated players in that band (see SPEC D-43). Not a Chess.com or FIDE rating. Details:
@@ -71,6 +75,7 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 | `Session_Mood_Drift` | 100 | how much his mood changes between games |
 | `Opening_Knowledge` | true | use the opening list |
 | `Jerich_Gambit` | true | play his signature opening system |
+| `Human_Brain` | true | feelings, plans, opponent reading, inspiration |
 | `Human_Calculation` | true | off = pure one-move "zero-tree" engine (~730) |
 | `Learning` | true | write `jb18_memory.json` after each game |
 | `Human_Blink_Enabled` | true | occasional human oversights |
