@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jb18_calc import make_calc, core_newgame, core_path  # noqa: E402  (calculation, D-31/D-41)
 from jb18_book import Book, Memory, style_scores, build_signature, key_of  # noqa: E402  (D-32/D-33/D-38)
 from jb18_brain import Brain  # noqa: E402  (human brain, D-46)
+from jb18_instinct import Instinct  # noqa: E402  (master instinct, D-49)
 
 try:  # optional, guarded
     import onnxruntime as _ort  # type: ignore
@@ -1453,11 +1454,19 @@ class JB18Core:
         self.opts = {"Target_ELO": 1987, "ONNX_Model_Path": "", "Human_Prior_Model_Path": "",
                      "Personality_Mode": "DarkHumble_Observer", "Session_Mood_Drift": 100,
                      "Human_Blink_Enabled": True, "Human_Clock_Enabled": True, "Human_Calculation": True,
-                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Human_Brain": True, "Strength_Preset": "Master",
+                     "Opening_Knowledge": True, "Learning": True, "Jerich_Gambit": True, "Fast_Core": True, "Human_Brain": True, "Master_Instinct": True, "Strength_Preset": "Master",
                      "Fischer_Blend": 33, "Carlsen_Blend": 34, "Sindarov_Blend": 33, "Seed": seed}
         self.stop_ev = None
         self.calc_tt, self.calc_hist = {}, {}
         self.book = Book()
+        self.instinct = Instinct()
+        self.master_book = {}
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jb18_masterbook.json"),
+                      encoding="utf-8") as fh:
+                self.master_book = json.load(fh).get("book", {})
+        except Exception:
+            self.master_book = {}
         self.memory = Memory()
         self.signature, _ = build_signature()
         self.net = None
@@ -1832,6 +1841,37 @@ class JB18Core:
                                      "true_value": value[mv], "top_term": None, "all_hat": [], "pi": [1.0],
                                      "H_pi": 0.0, "book": 1.0, "D_novel": 0.0, "dE": dE, "eta": eta})
                     return dec
+        # ---- master opening book (D-48): 21,573 games of Carlsen, Caruana, Kasparov, Fischer, Alekhine,
+        #      Tal, Morphy. Every tier uses it; how deep he knows it follows his level, like real players ----
+        if self.opts["Opening_Knowledge"] and self.master_book and work.ply() < master_plies(elo):
+            entry = self.master_book.get(work.epd())
+            if entry:
+                tol_m = max(60.0, 1.5 * elo_param("delta_base", elo))
+                nmax = max(v[0] for v in entry.values())
+                cand = {}
+                for m in moves:
+                    e_ = entry.get(m.uci())
+                    if e_ and e_[0] >= max(3, 0.05 * nmax) and e_[1] / (2.0 * e_[0]) >= 0.40 \
+                            and value[m] >= v_best - tol_m:
+                        cand[m] = e_[0] * (0.5 + e_[1] / (2.0 * e_[0])) ** 2
+                if cand:
+                    ms_ = list(cand)
+                    mv = self.rng.choices(ms_, weights=[cand[m] for m in ms_])[0]
+                    n_, pts_ = entry[mv.uci()]
+                    dec.move, dec.evals = mv, evals
+                    dec.score_cp = int(max(-MATE, min(MATE, value[mv])))
+                    dec.compute = time.perf_counter() - t0
+                    dec.think = self._clock(work, 0.0, 0.0, 0.0, 1.0, clock, dec.compute)
+                    nm = self.book.name_of(work)
+                    dec.rationale = ("JB18 %s | master line: %d master games, scored %d%% | %s | focus %+.1f | blink no"
+                                     % (work.san(mv), n_, round(50.0 * pts_ / n_), nm or "known ground", eta)
+                                     ) if want_rationale else ""
+                    dec.info.update({"book_move": True, "master_book": True, "opening": nm, "H_board": H_board,
+                                     "F_forcing": F_forcing, "contrib": {}, "terms": {}, "raw": {},
+                                     "quiet": is_quiet(work, mv), "drop": v_best - value[mv], "budget": budget,
+                                     "true_value": value[mv], "top_term": None, "all_hat": [], "pi": [1.0],
+                                     "H_pi": 0.0, "book": 1.0, "D_novel": 0.0, "dE": dE, "eta": eta})
+                    return dec
         # ---- opening knowledge (D-32): walk a known line in his own taste, or leave it ----
         if theory:
             tol = max(60.0, 1.5 * elo_param("delta_base", elo))
@@ -1975,6 +2015,13 @@ class JB18Core:
                 lean += 0.25 * self.brain.draw_feeling(work, m, v_best)
                 e["brain"] = lean
                 e["J"] += lean
+        if self.opts["Master_Instinct"] and self.instinct.w is not None and len(cand) > 1:
+            # the masters' taste from every move of their games (D-49): leans his choice among playable moves
+            lg = self.instinct.logits(work, [e["m"] for e in cand])
+            mu = sum(lg.values()) / len(lg)
+            for e in cand:
+                e["instinct"] = max(-0.15, min(0.15, 0.05 * (lg[e["m"]] - mu)))
+                e["J"] += e["instinct"]
         scored = cand
         tau = tau_of(elo, H_board)
         if brain_on:
@@ -2323,8 +2370,21 @@ class JB18Core:
 # ---------------------------------------------------------------------------
 # UCI layer: only this layer sleeps; the sleep is interruptible by stop/quit.
 # ---------------------------------------------------------------------------
+def master_plies(elo):
+    """How deep he knows master theory: Novice ~4 plies, Class C ~12, Expert ~17, Master 30."""
+    return int(4 + max(0.0, min(2100.0, float(elo) - 700.0)) * 26.0 / 2100.0)
+
+
 class UCIEngine:
     def __init__(self):
+        # session log: what the GUI said and what he answered (overwritten each start; for troubleshooting)
+        self.log = None
+        try:
+            self.log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jb18_session.log"), "w",
+                            encoding="utf-8", buffering=1)
+            self.log.write("JB18 start, python %s, %s\n" % (sys.version.split()[0], sys.platform))
+        except Exception:
+            self.log = None
         self.core = JB18Core()
         self.board = chess.Board()
         self.lock = threading.Lock()
@@ -2333,10 +2393,19 @@ class UCIEngine:
         self.thread = None
         self.announced = False
 
+    def _log(self, s):
+        if self.log is not None:
+            try:
+                if self.log.tell() < 2_000_000:
+                    self.log.write(s + "\n")
+            except Exception:
+                pass
+
     def send(self, s):
         with self.lock:
             sys.stdout.write(s + "\n")
             sys.stdout.flush()
+            self._log("> " + s)
 
     def announce(self):
         self.core.ensure_models()
@@ -2368,6 +2437,7 @@ class UCIEngine:
         self.send("option name Jerich_Gambit type check default true")
         self.send("option name Fast_Core type check default true")
         self.send("option name Human_Brain type check default true")
+        self.send("option name Master_Instinct type check default true")
         self.send("option name Strength_Preset type combo default Master " +
                   " ".join("var " + t[0] for t in TIERS) + " var Custom")
         for nm, d in (("Fischer_Blend", 33), ("Carlsen_Blend", 34), ("Sindarov_Blend", 33)):
@@ -2456,6 +2526,8 @@ class UCIEngine:
                 self.core.memory.record(board, mv, dec.score_cp, dec.info.get("book_move", False))
                 self.my_color = board.turn
         except Exception as ex:  # never lose a game to an internal error
+            import traceback
+            self._log(traceback.format_exc())
             self.send("info string internal error (%s); playing first legal move" % ex)
             mv = next(iter(board.legal_moves))
             dec = None
@@ -2498,6 +2570,8 @@ class UCIEngine:
         threading.Thread(target=reader, daemon=True).start()
         while True:
             line = q.get()
+            if line is not None:
+                self._log("< " + line.rstrip())
             if line is None:
                 self.wait_search()
                 self.finish_game()
@@ -2542,7 +2616,17 @@ class UCIEngine:
 
 
 def main():
-    UCIEngine().loop()
+    try:
+        UCIEngine().loop()
+    except Exception:
+        import traceback
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jb18_error.log"), "a",
+                      encoding="utf-8") as fh:
+                fh.write(traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        raise
 
 
 if __name__ == "__main__":

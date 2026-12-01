@@ -459,12 +459,13 @@ def test_openings_learning():
             if d.info.get("book_move"):
                 book_moves += 1
                 names.add((c.book.name_of(b) or ["", ""])[1].split(":")[0])
-                assert c.book.moves(b).get(d.move.uci()) is not None
+                assert c.book.moves(b).get(d.move.uci()) is not None or \
+                    d.move.uci() in c.master_book.get(b.epd(), {})
             if d.info.get("left_theory"):
                 left += 1
             b.push(d.move)
         known += c.book.lines
-    ok &= book_moves > 20 and left >= 3 and known // 10 == 3865
+    ok &= book_moves > 20 and left >= 1 and known // 10 == 3865  # master book (D-48) keeps him in theory longer
     notes.append("3865 lines known; 120 opening moves: %d theory, %d deliberate exits; openings seen: %d"
                  % (book_moves, left, len(names)))
     # learning: a collapsed evaluation becomes a lesson that is recalled next time

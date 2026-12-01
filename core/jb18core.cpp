@@ -804,6 +804,7 @@ struct Searcher {
     }
 
     // Score every root move down to (best - window): the values his personality chooses among.
+    bool best_mode = false;  // set by "score" with a negative window (bot: pure best move)
     int root(std::vector<Move> &order_mv, int max_depth, int window, std::vector<int> &out_scores) {
         int done = 0;
         int prev_best = -INF;
@@ -841,7 +842,14 @@ struct Searcher {
                 timed_out = true;
                 b = root_board;  // the stack unwound through the exception without unmake: restore the root
                 if (done && got[0]) {
-                    for (size_t i = 0; i < order_mv.size(); i++) if (got[i]) scores[i] = cur[i];
+                    if (best_mode) {
+                        // best-move mode: only moves verified at the new depth can be chosen. The previous
+                        // best is searched first, so this never loses it; unverified moves drop below.
+                        for (size_t i = 0; i < order_mv.size(); i++)
+                            scores[i] = got[i] ? cur[i] : std::min(scores[i], best - 1);
+                    } else {
+                        for (size_t i = 0; i < order_mv.size(); i++) if (got[i]) scores[i] = cur[i];
+                    }
                 }
             }
             if (timed_out) break;
@@ -1048,6 +1056,8 @@ int main() {
         } else if (cmd == "score") {
             int window, maxd, ms;
             is >> window >> maxd >> ms;
+            S.best_mode = window < 0;
+            if (window < 0) window = -window;
             Board b;
             if (!load_position(b, is)) { std::cout << "error bad position" << std::endl; continue; }
             g_stop.store(false);

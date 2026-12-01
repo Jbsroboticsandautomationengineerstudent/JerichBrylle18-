@@ -281,3 +281,23 @@ sleeps, interruptibly. No delay for `go infinite/depth/nodes` or with Human_Cloc
 | D-47 | — | **Master study**: 21,556 games (Alekhine 1,659, Carlsen 7,813, Caruana 6,495, Fischer 825, Kasparov 2,124, Morphy 211, Tal 2,429) parsed; 274,678 positions with master results (signal: MSE 0.1468 vs 0.1663 constant) and 257,413 from his own play-outs of 16,000 master positions. Two refits tested against the shipped judgment: 73/140 and 69.5/140 - no significant gain, so the D-42 judgment stays. The masters' measured fingerprints (`core/master_fingerprints.json`: checks, sacrifices, opposite castling, early queen trades, endgames reached and won, 1.e4 share) drive the D-46 inspiration moods. | Measured, not assumed: the study confirmed his judgment rather than improving it. |
 | D-30 | α_GM in θ | Evolved α_GM is a tilt multiplied onto the user's Fischer/Carlsen/Sindarov_Blend options | Otherwise jb18_weights.json silently overrode the UCI options. |
 | D-28 | Strength ceiling stored | Fallback ceiling 730 (SF16 scale), announced via info string | 1.5/46 vs SF16@1320. |
+
+### D-48 Master opening book for every tier, and the best-move search fix
+- jb18_masterbook.json: 21,573 games (Carlsen, Caruana, Kasparov, Fischer, Alekhine, Tal, Morphy), first 30 plies,
+  19,320 positions. A move qualifies if played >= 3 times and >= 5% as often as the top move, scoring >= 40%;
+  weight n*(0.5+score)^2; it must also sit inside the tier's tolerance window. Depth follows the tier
+  (master_plies: Novice 4, Class E 8, D 9, C 12, B 13, A 15, Expert 17, Master 30). Error rates are unchanged.
+- Fast core: a negative window in `score` selects best-move mode. When the clock cuts an iteration, only moves
+  re-checked at the new depth may rank first (unverified moves are capped just below the new best), so a
+  shallow score can no longer outrank a deeper one. Human calculation now always uses this mode.
+  Windows build shipped as core/jb18core-v2.exe (preferred when present).
+
+### D-49 Master instinct (every move of every master game)
+- jb18_instinct.py / jb18_instinct.json: conditional-logit model over 22 explainable move features
+  (capture, gain, check, castle, development, centre, king-zone pressure, hanging, passed pawn, king activity,
+  trades...), separate middlegame / endgame weights, fitted on 186,050 master moves from move 9 to the end.
+  Held-out top-1 prediction of the master's move: 23.3% middlegame, 28.1% endgame (random 2.7% / 4.9%).
+- Use: among the moves already inside his tolerance window, J += clip(0.05 * (logit - mean), +-0.15).
+  Option Master_Instinct (default true), every tier. Quick A/B 30s+0.3s: ON 5.5/8 vs OFF (small sample).
+- jb18_masterbook.json now covers whole games (positions seen >= 3 times): 20,442 positions; beyond the
+  opening only ~1,100 positions repeat, so whole-game knowledge comes from the instinct, not from copying.

@@ -589,6 +589,7 @@ _HERE = _os.path.dirname(_os.path.abspath(__file__))
 def core_path():
     cand = []
     if _sys.platform.startswith("win"):
+        cand.append(_os.path.join(_HERE, "core", "jb18core-v2.exe"))  # newer build (best-move fix), if present
         cand.append(_os.path.join(_HERE, "core", "jb18core.exe"))
     elif _sys.platform == "darwin":
         cand.append(_os.path.join(_HERE, "core", "jb18core-mac"))
@@ -696,7 +697,7 @@ class FastCalc:
         global _CORE, _CORE_FAILED
         ms = max(1, int(1000 * (self.deadline - time.perf_counter())))
         try:
-            sc, depth, self.nodes, self.seldepth = self.core.score(b, window, max_depth, ms, self.stop_ev)
+            sc, depth, self.nodes, self.seldepth = self.core.score(b, -max(1, int(window)), max_depth, ms, self.stop_ev)
         except Exception:
             # the fast core stopped: restart it (up to 3 times a session) and retry once if time allows
             _RESTARTS[0] += 1
@@ -707,7 +708,7 @@ class FastCalc:
                 if core is not None and ms > 30:
                     try:
                         self.core = core
-                        sc, depth, self.nodes, self.seldepth = core.score(b, window, max_depth, ms, self.stop_ev)
+                        sc, depth, self.nodes, self.seldepth = core.score(b, -max(1, int(window)), max_depth, ms, self.stop_ev)
                         out = {m: sc.get(m.uci()) for m in moves}
                         if all(v is not None and v > -INF // 2 for v in out.values()):
                             return out, depth

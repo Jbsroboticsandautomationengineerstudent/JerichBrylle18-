@@ -26,6 +26,10 @@ It plays like a person, not like a machine:
 - **Signature traps** - rarely leaves a piece hanging on purpose, only when he has calculated it is poisoned.
 - **Human rhythm** - moods change from game to game, focus drifts, he sometimes overlooks things,
   and he thinks longer in hard positions and plays fast in obvious ones.
+- **Master knowledge** - a master opening book from 21,573 games of Carlsen, Caruana, Kasparov, Fischer,
+  Alekhine, Tal and Morphy (how deep he knows it follows his tier), and a *master instinct* learned
+  from 186,050 of their moves, opening to endgame: it predicts the master's exact move 23% of the time
+  in the middlegame and 28% in the endgame (random: 3-5%) and leans his choice among playable moves.
 - **Learns** - remembers every game: opening results, and moves that went wrong in an exact position.
 - **Explains every move** - `info string JB18 Nf3 | knows it: ... | psych +0.82 ...`
 
@@ -53,11 +57,14 @@ Jerich Gambit, moods and timing stay in Python. If the core is missing he simply
 2. `pip install python-chess numpy`
 3. Download this repository (green **Code → Download ZIP**, or a file from Releases) and unzip it.
 
-## Use it in a chess GUI (Cute Chess, Arena, BanksiaGUI, ...)
+## Use it in a chess GUI (En Croissant, Cute Chess, Arena, BanksiaGUI, ...)
 
-Add a new UCI engine:
+**Easiest (Windows):** download `JerichBrylle18-Engine.zip` from the Releases page, unzip, and add
+`JB18.exe` as a UCI engine. Python is bundled - nothing to install.
 
-- **Windows:** command = `JB18.bat` (in the unzipped folder)
+From source:
+
+- **Windows:** command = `JB18.exe` (needs Python 3 with `chess` and `numpy`; it installs them on first run)
 - **macOS / Linux:** command = `python3 jerichbrylle18.py`
 - Working directory = the unzipped folder
 
@@ -76,6 +83,7 @@ engine waits for `stop`, like any UCI engine on `go infinite`.
 | `Opening_Knowledge` | true | use the opening list |
 | `Jerich_Gambit` | true | play his signature opening system |
 | `Human_Brain` | true | feelings, plans, opponent reading, inspiration |
+| `Master_Instinct` | true | the masters' move taste, learned from 186,050 master moves |
 | `Human_Calculation` | true | off = pure one-move "zero-tree" engine (~730) |
 | `Learning` | true | write `jb18_memory.json` after each game |
 | `Human_Blink_Enabled` | true | occasional human oversights |
